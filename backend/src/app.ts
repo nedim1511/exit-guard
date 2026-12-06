@@ -1,0 +1,83 @@
+import cors from 'cors';
+import express from 'express';
+import { loadConfig, type AppConfig } from './config';
+import { createDatabase, ExitGuardStore } from './db';
+import { createAuthRouter } from './routes/auth';
+import { createHealthRouter } from './routes/health';
+import { createScanRouter } from './routes/scan';
+import { createSwapRouter } from './routes/swap';
+import { createWatchRouter } from './routes/watch';
+import { CoinGeckoService } from './services/coingecko';
+import { JupiterService } from './services/jupiter';
+import { ReservePollerService } from './services/poller';
+import { PushService } from './services/push';
+import { ScannerService } from './services/scanner';
+import { SolanaService } from './services/solana';
+import { createIpRateLimiter } from './utils/rateLimit';
+
+export interface AppContext {
+  app: express.Express;
+  config: AppConfig;
+  store: ExitGuardStore;
+  poller: ReservePollerService;
+  coingecko: CoinGeckoService;
+  jupiter: JupiterService;
+  solana: SolanaService;
+  push: PushService;
+  scanner: ScannerService;
+}
+
+export function createApp(overrides: {
+  config?: Partial<AppConfig>;
+  solana?: SolanaService;
+  coingecko?: CoinGeckoService;
+  jupiter?: JupiterService;
+  push?: PushService;
+} = {}): AppContext {
+  const config = loadConfig(overrides.config);
+  const db = createDatabase(config.sqlitePath);
+  const store = new ExitGuardStore(db);
+
+  const solana = overrides.solana ?? new SolanaService(config.solanaRpcUrl);
+  const coingecko =
+    overrides.coingecko ??
+    new CoinGeckoService(config.coingeckoBaseUrl, config.coingeckoApiKey);
+  const jupiter =
+    overrides.jupiter ??
+    new JupiterService(config.jupiterBaseUrl, config.jupiterApiKey);
+  const push =
+    overrides.push ?? new PushService(config.firebaseServiceAccountPath);
+
+  const scanner = new ScannerService(config, store, solana, coingecko, jupiter);
+  const poller = new ReservePollerService(config, store, coingecko, push, scanner);
+
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(cors());
+  app.use(express.json({ limit: '512kb' }));
+
+  const scanRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 30 });
+  const swapRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 25 });
+  const pushTestRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 10 });
+
+  app.use('/health', createHealthRouter({ store, solana, push }));
+  app.use('/api/auth', createAuthRouter(store));
+  app.use('/api/wallet', scanRateLimiter);
+  app.use('/api/demo', scanRateLimiter);
+  app.use('/api', createScanRouter({ config, scanner }));
+  app.use('/api/swap', swapRateLimiter, createSwapRouter({ config, solana, jupiter }));
+  app.use('/api/push/test', pushTestRateLimiter);
+  app.use('/api', createWatchRouter({ config, store, scanner, push }));
+
+  return {
+    app,
+    config,
+    store,
+    poller,
+    coingecko,
+    jupiter,
+    solana,
+    push,
+    scanner,
+  };
+}

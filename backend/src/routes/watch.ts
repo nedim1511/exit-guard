@@ -1,0 +1,247 @@
+import { PublicKey } from '@solana/web3.js';
+import { Router, type Request } from 'express';
+import { z } from 'zod';
+import type { AppConfig } from '../config';
+import type { ExitGuardStore } from '../db';
+import type { PushService } from '../services/push';
+import type { ScannerService } from '../services/scanner';
+
+const createWatchSchema = z.object({
+  walletPubkey: z.string().min(32).max(64),
+  mint: z.string().min(32).max(64),
+  pushToken: z.string().min(10).max(512).nullable().optional(),
+  sessionToken: z.string().min(16).optional(),
+});
+
+const testPushSchema = z.object({
+  walletPubkey: z.string().min(32).max(64).optional(),
+  mint: z.string().min(32).max(64).optional(),
+  pushToken: z.string().min(10).max(512).optional(),
+  sessionToken: z.string().min(16).optional(),
+});
+
+function extractSessionToken(req: Request, bodyToken?: string): string | null {
+  const header = req.headers['x-session-token'];
+  if (typeof header === 'string' && header.trim()) {
+    return header.trim();
+  }
+  const auth = req.headers.authorization;
+  if (typeof auth === 'string' && auth.startsWith('Bearer ')) {
+    return auth.slice('Bearer '.length).trim();
+  }
+  return bodyToken?.trim() || null;
+}
+
+export function createWatchRouter(deps: {
+  config: AppConfig;
+  store: ExitGuardStore;
+  scanner: ScannerService;
+  push: PushService;
+}) {
+  const router = Router();
+
+  router.get('/watch', (req, res) => {
+    const rawWallet = typeof req.query.wallet === 'string' ? req.query.wallet.trim() : '';
+    if (!rawWallet) {
+      res.status(400).json({ error: 'wallet query parameter is required', code: 'INVALID_REQUEST' });
+      return;
+    }
+
+    let walletPubkey: string;
+    try {
+      walletPubkey = new PublicKey(rawWallet).toBase58();
+    } catch {
+      res.status(400).json({ error: 'Invalid Solana wallet address', code: 'INVALID_PUBKEY' });
+      return;
+    }
+
+    const watches = deps.store.getWatchesForWallet(walletPubkey).map((watch) => {
+      const pool = deps.store.getWatchedPoolByMint(watch.mint);
+      const dropPct =
+        pool && pool.baseline_reserve_usd > 0
+          ? ((pool.last_reserve_usd - pool.baseline_reserve_usd) /
+              pool.baseline_reserve_usd) *
+            100
+          : null;
+
+      return {
+        mint: watch.mint,
+        poolAddress: watch.pool_address,
+        poolName: pool?.pool_name ?? null,
+        thresholdPct: watch.threshold_pct,
+        baselineReserveUsd: pool?.baseline_reserve_usd ?? null,
+        baselineAt: pool?.baseline_at ?? null,
+        currentReserveUsd: pool?.last_reserve_usd ?? null,
+        reserveChangePct: dropPct,
+        lastAlertedAt: watch.last_alerted_at,
+        createdAt: watch.created_at,
+      };
+    });
+
+    res.json({ walletPubkey, watches });
+  });
+
+  router.post('/watch', async (req, res) => {
+    const parsed = createWatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid watch payload', code: 'INVALID_REQUEST' });
+      return;
+    }
+
+    let walletPubkey: string;
+    let mint: string;
+    try {
+      walletPubkey = new PublicKey(parsed.data.walletPubkey).toBase58();
+      mint = new PublicKey(parsed.data.mint).toBase58();
+    } catch {
+      res.status(400).json({ error: 'Invalid Solana address', code: 'INVALID_PUBKEY' });
+      return;
+    }
+
+    const token = extractSessionToken(req, parsed.data.sessionToken);
+    const session = token ? deps.store.getDeviceSession(token) : undefined;
+    if (!session || session.wallet_pubkey !== walletPubkey) {
+      res.status(401).json({
+        error: 'Verified MWA session required to manage watches',
+        code: 'SESSION_REQUIRED',
+      });
+      return;
+    }
+
+    try {
+      const pinned = await deps.scanner.pinTopPoolForMint(mint, 'user');
+      if (!pinned) {
+        res.status(404).json({
+          error: 'No CoinGecko liquidity pool found for this token',
+          code: 'POOL_NOT_FOUND',
+        });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const pushToken = parsed.data.pushToken ?? session.push_token ?? null;
+      if (parsed.data.pushToken) {
+        deps.store.updateSessionPushToken(
+          session.session_token,
+          parsed.data.pushToken,
+          nowIso
+        );
+      }
+
+      const watch = deps.store.upsertDeviceWatch({
+        walletPubkey,
+        pushToken,
+        mint,
+        poolAddress: pinned.poolAddress,
+        thresholdPct: deps.config.watchThresholdPct,
+        nowIso,
+      });
+
+      res.json({
+        ok: true,
+        watch: {
+          mint: watch.mint,
+          poolAddress: watch.pool_address,
+          poolName: pinned.poolName,
+          thresholdPct: watch.threshold_pct,
+          baselineReserveUsd: pinned.baselineReserveUsd,
+          baselineAt: pinned.baselineAt,
+          currentReserveUsd: pinned.currentReserveUsd,
+          pushTokenRegistered: Boolean(watch.push_token),
+        },
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Failed to register pool watch',
+        code: 'WATCH_FAILED',
+      });
+    }
+  });
+
+  router.delete('/watch/:mint', (req, res) => {
+    const rawWallet =
+      typeof req.query.wallet === 'string'
+        ? req.query.wallet.trim()
+        : typeof req.body?.walletPubkey === 'string'
+          ? req.body.walletPubkey.trim()
+          : '';
+    if (!rawWallet) {
+      res.status(400).json({ error: 'wallet is required', code: 'INVALID_REQUEST' });
+      return;
+    }
+
+    let walletPubkey: string;
+    let mint: string;
+    try {
+      walletPubkey = new PublicKey(rawWallet).toBase58();
+      mint = new PublicKey(req.params.mint).toBase58();
+    } catch {
+      res.status(400).json({ error: 'Invalid Solana address', code: 'INVALID_PUBKEY' });
+      return;
+    }
+
+    const token = extractSessionToken(req, req.body?.sessionToken);
+    const session = token ? deps.store.getDeviceSession(token) : undefined;
+    if (!session || session.wallet_pubkey !== walletPubkey) {
+      res.status(401).json({
+        error: 'Verified MWA session required to remove watches',
+        code: 'SESSION_REQUIRED',
+      });
+      return;
+    }
+
+    const deleted = deps.store.deleteDeviceWatch(walletPubkey, mint);
+    res.json({ ok: true, deleted: deleted > 0 });
+  });
+
+  router.post('/push/test', async (req, res) => {
+    const parsed = testPushSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid push test request', code: 'INVALID_REQUEST' });
+      return;
+    }
+
+    const token = extractSessionToken(req, parsed.data.sessionToken);
+    const session = token ? deps.store.getDeviceSession(token) : undefined;
+
+    let pushToken = parsed.data.pushToken?.trim() || session?.push_token || '';
+    if (!pushToken && parsed.data.walletPubkey) {
+      try {
+        const pubkey = new PublicKey(parsed.data.walletPubkey).toBase58();
+        const latest = deps.store.getLatestSessionForWallet(pubkey);
+        pushToken = latest?.push_token ?? '';
+      } catch {
+        res.status(400).json({ error: 'Invalid walletPubkey', code: 'INVALID_PUBKEY' });
+        return;
+      }
+    }
+
+    const targetMint =
+      parsed.data.mint || 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+
+    if (!pushToken) {
+      res.status(400).json({
+        sent: false,
+        provider: 'unconfigured',
+        error: 'No device push token registered (emulator may lack Google Play Services; use Local Test Alert)',
+        code: 'NO_PUSH_TOKEN',
+      });
+      return;
+    }
+
+    const result = await deps.push.sendAlert({
+      pushToken,
+      title: 'Test Alert: ExitGuard Push Active',
+      body: 'Tap to open holding details and fetch a fresh Jupiter quote.',
+      data: {
+        mint: targetMint,
+        url: `exitguard://holding/${targetMint}`,
+        isTestAlert: 'true',
+      },
+    });
+
+    res.status(result.sent ? 200 : 502).json(result);
+  });
+
+  return router;
+}
