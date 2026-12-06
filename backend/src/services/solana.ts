@@ -196,6 +196,28 @@ export class SolanaService {
       };
     }
 
+    const staticKeys =
+      tx.transaction?.message?.staticAccountKeys?.map((k) => k.toBase58()) ?? [];
+    const balanceOwners = new Set<string>();
+    for (const b of [
+      ...(tx.meta?.preTokenBalances ?? []),
+      ...(tx.meta?.postTokenBalances ?? []),
+    ]) {
+      if (b.owner) balanceOwners.add(b.owner);
+    }
+
+    if (
+      (staticKeys.length > 0 || balanceOwners.size > 0) &&
+      !staticKeys.includes(params.walletPubkey) &&
+      !balanceOwners.has(params.walletPubkey)
+    ) {
+      return {
+        status: 'failed',
+        signature: params.signature,
+        err: 'Transaction does not involve the expected wallet',
+      };
+    }
+
     const preOut = sumOwnerMintBalance(
       tx.meta?.preTokenBalances,
       params.walletPubkey,

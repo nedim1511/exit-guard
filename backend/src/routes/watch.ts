@@ -203,27 +203,53 @@ export function createWatchRouter(deps: {
 
     const token = extractSessionToken(req, parsed.data.sessionToken);
     const session = token ? deps.store.getDeviceSession(token) : undefined;
+    if (!session) {
+      res.status(401).json({
+        sent: false,
+        provider: 'unconfigured',
+        error: 'Verified MWA session required to send remote test push',
+        code: 'SESSION_REQUIRED',
+      });
+      return;
+    }
 
-    let pushToken = parsed.data.pushToken?.trim() || session?.push_token || '';
-    if (!pushToken && parsed.data.walletPubkey) {
+    if (parsed.data.walletPubkey) {
       try {
         const pubkey = new PublicKey(parsed.data.walletPubkey).toBase58();
-        const latest = deps.store.getLatestSessionForWallet(pubkey);
-        pushToken = latest?.push_token ?? '';
+        if (pubkey !== session.wallet_pubkey) {
+          res.status(401).json({
+            sent: false,
+            provider: 'unconfigured',
+            error: 'Session does not match walletPubkey',
+            code: 'SESSION_MISMATCH',
+          });
+          return;
+        }
       } catch {
         res.status(400).json({ error: 'Invalid walletPubkey', code: 'INVALID_PUBKEY' });
         return;
       }
     }
 
+    let pushToken = session.push_token || '';
+    if (parsed.data.pushToken?.trim()) {
+      pushToken = parsed.data.pushToken.trim();
+      deps.store.updateSessionPushToken(
+        session.session_token,
+        pushToken,
+        new Date().toISOString()
+      );
+    }
+
     const targetMint =
-      parsed.data.mint || 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+      parsed.data.mint || '5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupump';
 
     if (!pushToken) {
       res.status(400).json({
         sent: false,
         provider: 'unconfigured',
-        error: 'No device push token registered (emulator may lack Google Play Services; use Local Test Alert)',
+        error:
+          'No device push token registered (emulator may lack Google Play Services; use Local Test Alert)',
         code: 'NO_PUSH_TOKEN',
       });
       return;

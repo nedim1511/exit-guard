@@ -10,6 +10,7 @@ const buildSchema = z.object({
   inputMint: z.string().min(32).max(64),
   outputMint: z.enum(['USDC', 'SKR']).default('USDC'),
   amountRaw: z.string().regex(/^\d+$/).optional(),
+  expectedMinOutRaw: z.string().regex(/^\d+$/).optional(),
   slippageBps: z.number().int().min(10).max(2500).default(150),
 });
 
@@ -88,6 +89,24 @@ export function createSwapRouter(deps: {
 
       if (quote.status === 'provider_unavailable') {
         res.status(503).json({ error: quote.reason, code: 'PROVIDER_UNAVAILABLE' });
+        return;
+      }
+
+      if (
+        parsed.data.expectedMinOutRaw &&
+        BigInt(quote.outAmountRaw) < BigInt(parsed.data.expectedMinOutRaw)
+      ) {
+        res.status(409).json({
+          error:
+            'Fresh Jupiter quote dropped below your reviewed minimum output. Quote refreshed — review before confirming.',
+          code: 'QUOTE_MOVED_WORSE',
+          quote: {
+            expectedOutRaw: quote.outAmountRaw,
+            expectedOutUi: rawToUi(quote.outAmountRaw, outputToken.decimals),
+            minOutRaw: quote.minOutRaw,
+            minOutUi: rawToUi(quote.minOutRaw, outputToken.decimals),
+          },
+        });
         return;
       }
 

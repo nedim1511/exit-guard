@@ -83,6 +83,10 @@ describe('ExitGuard core services', () => {
     expect(second.snapshotsRecorded).toBe(1);
     expect(second.alertsTriggered).toBe(0);
     expect(push.sendAlert).toHaveBeenCalledTimes(1);
+
+    // Deleting the last watch on a non-demo pool stops polling it
+    store.deleteDeviceWatch(wallet, mint);
+    expect(store.getPolledPools()).toHaveLength(0);
   });
 
   it('resets baseline when top pool changes for a mint', () => {

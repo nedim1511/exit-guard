@@ -140,6 +140,7 @@ export function buildSwapTx(
     inputMint: string;
     outputMint: OutputMintSymbol;
     amountRaw?: string;
+    expectedMinOutRaw?: string;
     slippageBps?: number;
   }
 ): Promise<SwapBuildResponse> {

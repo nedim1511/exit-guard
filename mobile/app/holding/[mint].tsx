@@ -2,7 +2,7 @@ import { SeekerConnectError } from '@solana-mobile/seeker-connect-react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { toUint8Array } from 'js-base64';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -18,6 +18,7 @@ import { CoinGeckoAttribution } from '@/components/coingecko-attribution';
 import { useExitGuard } from '@/components/exitguard-provider';
 import { useSeekerWallet } from '@/components/seeker-wallet-provider';
 import {
+  ApiError,
   buildSwapTx,
   fetchHoldingDetail,
   registerWatch,
@@ -81,19 +82,27 @@ export default function HoldingDetailScreen() {
     return () => clearInterval(id);
   }, []);
 
-  const quoteExpiresMs = holding?.quoteExpiresAt
-    ? new Date(holding.quoteExpiresAt).getTime()
-    : null;
+  const quoteExpiresAt = holding?.quoteExpiresAt ?? null;
+  const quoteExpiresMs = quoteExpiresAt ? new Date(quoteExpiresAt).getTime() : null;
   const quoteSecondsLeft =
     quoteExpiresMs !== null ? Math.max(0, Math.ceil((quoteExpiresMs - nowMs) / 1000)) : null;
   const isQuoteExpired =
     holding?.status === 'executable' && quoteSecondsLeft !== null && quoteSecondsLeft === 0;
 
+  // Auto-refresh at most once per expired quote timestamp so offline failures never loop
+  const lastAutoRefreshedAt = useRef<string | null>(null);
+  const { isFetching, refetch } = holdingQuery;
   useEffect(() => {
-    if (isQuoteExpired && !holdingQuery.isFetching) {
-      void holdingQuery.refetch();
+    if (
+      isQuoteExpired &&
+      quoteExpiresAt &&
+      !isFetching &&
+      lastAutoRefreshedAt.current !== quoteExpiresAt
+    ) {
+      lastAutoRefreshedAt.current = quoteExpiresAt;
+      void refetch();
     }
-  }, [isQuoteExpired, holdingQuery]);
+  }, [isQuoteExpired, quoteExpiresAt, isFetching, refetch]);
 
   const handleToggleWatch = async () => {
     if (!holding) return;
@@ -165,6 +174,7 @@ export default function HoldingDetailScreen() {
         inputMint: holding.mint,
         outputMint,
         amountRaw: holding.spendableRaw,
+        expectedMinOutRaw: holding.minOutRaw ?? undefined,
         slippageBps: 150,
       });
 
@@ -190,6 +200,9 @@ export default function HoldingDetailScreen() {
       setConfirmOpen(false);
       if (err instanceof SeekerConnectError && err.code === 'cancelled') {
         return;
+      }
+      if (err instanceof ApiError && err.code === 'QUOTE_MOVED_WORSE') {
+        void refetch();
       }
       setErrorBanner(err instanceof Error ? err.message : 'Swap execution failed');
     } finally {
@@ -288,9 +301,15 @@ export default function HoldingDetailScreen() {
               <View style={styles.rowBetween}>
                 <Text style={styles.cardTitle}>Position-Sized Exit Truth</Text>
                 {quoteSecondsLeft !== null ? (
-                  <Text style={styles.quoteTimer}>
-                    {isQuoteExpired ? 'Quote expired — refreshing' : `Quote TTL ${quoteSecondsLeft}s`}
-                  </Text>
+                  <Pressable onPress={() => void refetch()} disabled={isFetching}>
+                    <Text style={styles.quoteTimer}>
+                      {isQuoteExpired
+                        ? isFetching
+                          ? 'Quote expired — refreshing...'
+                          : 'Quote expired — tap to refresh'
+                        : `Quote TTL ${quoteSecondsLeft}s`}
+                    </Text>
+                  </Pressable>
                 ) : null}
               </View>
 

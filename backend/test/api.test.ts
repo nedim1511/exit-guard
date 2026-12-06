@@ -322,6 +322,16 @@ describe('ExitGuard backend API', () => {
     });
     expect(failRes.status).toBe(422);
     expect(failRes.body.code).toBe('SIMULATION_FAILED');
+
+    // Guard against quote worsening below user's reviewed minOut before signing
+    const worseRes = await request(ctx.app).post('/api/swap/build').send({
+      walletPubkey,
+      inputMint: MINT_THIN,
+      outputMint: 'USDC',
+      expectedMinOutRaw: '80000000', // fresh mock out is 69000000 < 80000000
+    });
+    expect(worseRes.status).toBe(409);
+    expect(worseRes.body.code).toBe('QUOTE_MOVED_WORSE');
   });
 
   it('verifies swap receipt with on-chain balance delta', async () => {
@@ -346,6 +356,11 @@ describe('ExitGuard backend API', () => {
       mint: MINT_THIN,
     });
     expect(unauth.status).toBe(401);
+
+    const unauthPush = await request(ctx.app).post('/api/push/test').send({
+      pushToken: 'arbitrary-external-token-12345',
+    });
+    expect(unauthPush.status).toBe(401);
 
     // Authenticate session
     const c = await request(ctx.app).post('/api/auth/challenge').send({ walletPubkey });

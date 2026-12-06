@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -40,6 +40,9 @@ export default function ReceiptScreen() {
   const outputMint: OutputMintSymbol =
     String(params.outputMint || 'USDC').toUpperCase() === 'SKR' ? 'SKR' : 'USDC';
 
+  const [pollStartedAt, setPollStartedAt] = useState(() => Date.now());
+  const [pollTimedOut, setPollTimedOut] = useState(false);
+
   const verifyQuery = useQuery({
     queryKey: ['verify-receipt', apiBaseUrl, signature],
     enabled: Boolean(signature && walletPubkey && inputMint),
@@ -52,24 +55,58 @@ export default function ReceiptScreen() {
       }),
     refetchInterval: (query) => {
       const status = query.state.data?.status;
-      return status === 'confirmed' || status === 'failed' ? false : 2500;
+      if (status === 'confirmed' || status === 'failed') return false;
+      if (Date.now() - pollStartedAt >= 75_000) {
+        setPollTimedOut(true);
+        return false;
+      }
+      return 2500;
     },
   });
 
   const data = verifyQuery.data;
+  const timedOutPending = data?.status === 'pending' && pollTimedOut;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['bottom']}>
       <ScrollView contentContainerStyle={styles.content}>
         {verifyQuery.isLoading || data?.status === 'pending' ? (
           <View style={styles.card}>
-            <ActivityIndicator color="#34D399" size="large" />
-            <Text style={styles.title}>Confirming On-Chain Settlement...</Text>
+            {!timedOutPending ? (
+              <ActivityIndicator color="#34D399" size="large" />
+            ) : null}
+            <Text style={styles.title}>
+              {timedOutPending
+                ? 'Still Waiting for On-Chain Confirmation'
+                : 'Confirming On-Chain Settlement...'}
+            </Text>
             <Text style={styles.helperText}>
               ExitGuard only reports success after verifying confirmed Solana RPC
               status and recipient {outputMint} post-balance delta.
             </Text>
             <Text style={styles.mono}>{formatShortAddress(signature, 10)}</Text>
+            {timedOutPending ? (
+              <>
+                <Pressable
+                  style={styles.secondaryBtn}
+                  onPress={() => {
+                    setPollTimedOut(false);
+                    setPollStartedAt(Date.now());
+                    void verifyQuery.refetch();
+                  }}
+                >
+                  <Text style={styles.secondaryBtnText}>Check Again</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.outlineBtn}
+                  onPress={() =>
+                    void Linking.openURL(`https://solscan.io/tx/${signature}`)
+                  }
+                >
+                  <Text style={styles.outlineBtnText}>Inspect on Solscan</Text>
+                </Pressable>
+              </>
+            ) : null}
           </View>
         ) : data?.status === 'failed' ? (
           <View style={styles.errorCard}>

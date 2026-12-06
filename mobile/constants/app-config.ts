@@ -13,9 +13,9 @@ export class AppConfig {
     uri: 'https://exitguard.app',
   };
 
-  static networks: SolanaCluster[] = [
-    createSolanaMainnet({ url: 'https://api.mainnet-beta.solana.com' }),
-  ];
+  static mainnetCluster: SolanaCluster = createSolanaMainnet({
+    url: 'https://api.mainnet-beta.solana.com',
+  });
 
   static apiPresets = [
     { label: 'Android Emulator', url: 'http://10.0.2.2:3101' },

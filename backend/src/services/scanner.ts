@@ -286,10 +286,37 @@ export class ScannerService {
     });
 
     for (const item of items) {
+      const existingPinned = this.store.getWatchedPoolByMint(item.mint);
       const resolvedPoolAddr = candidatePoolAddresses.get(item.mint);
-      const poolInfo = resolvedPoolAddr
+      let poolInfo = resolvedPoolAddr
         ? poolInfoByAddress.get(resolvedPoolAddr)
         : undefined;
+
+      // Avoid spurious baseline resets when an already-pinned pool is still active
+      // and a competing pool is not meaningfully larger (>10% higher reserve).
+      if (
+        existingPinned &&
+        poolInfo &&
+        poolInfo.address !== existingPinned.pool_address &&
+        existingPinned.last_reserve_usd >= 10 &&
+        poolInfo.reserveInUsd <= existingPinned.last_reserve_usd * 1.1
+      ) {
+        const pinnedFresh = poolInfoByAddress.get(existingPinned.pool_address);
+        if (pinnedFresh) {
+          poolInfo = pinnedFresh;
+        } else {
+          poolInfo = {
+            address: existingPinned.pool_address,
+            name: existingPinned.pool_name,
+            reserveInUsd: existingPinned.last_reserve_usd,
+            poolCreatedAt: null,
+            baseTokenAddress: null,
+            quoteTokenAddress: null,
+            baseTokenPriceUsd: null,
+            quoteTokenPriceUsd: null,
+          };
+        }
+      }
 
       if (poolInfo) {
         const { pool, resetBaseline } = this.store.upsertWatchedPool({

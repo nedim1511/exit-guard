@@ -260,7 +260,7 @@ export class ExitGuardStore {
         `SELECT DISTINCT wp.*
          FROM watched_pools wp
          LEFT JOIN device_watches dw ON dw.pool_address = wp.pool_address
-         WHERE wp.source IN ('demo', 'user') OR dw.id IS NOT NULL`
+         WHERE wp.source = 'demo' OR dw.id IS NOT NULL`
       )
       .all() as WatchedPoolRow[];
   }
@@ -359,6 +359,9 @@ export class ExitGuardStore {
     message: string;
     expiresAt: string;
   }): void {
+    this.db
+      .prepare('DELETE FROM auth_nonces WHERE expires_at < ?')
+      .run(new Date().toISOString());
     this.db
       .prepare(
         `INSERT INTO auth_nonces (nonce, wallet_pubkey, message, expires_at)
