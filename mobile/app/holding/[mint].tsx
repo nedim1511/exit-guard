@@ -32,7 +32,11 @@ import {
 } from '@/lib/format';
 
 export default function HoldingDetailScreen() {
-  const { mint } = useLocalSearchParams<{ mint: string }>();
+  const { mint, isDemo: isDemoParam, wallet: walletParam } = useLocalSearchParams<{
+    mint: string;
+    isDemo?: string;
+    wallet?: string;
+  }>();
   const router = useRouter();
   const queryClient = useQueryClient();
   const { account, connect, sendRawTransaction } = useSeekerWallet();
@@ -54,13 +58,16 @@ export default function HoldingDetailScreen() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   const mintStr = Array.isArray(mint) ? mint[0] : mint || '';
+  const isDemoView = (Array.isArray(isDemoParam) ? isDemoParam[0] : isDemoParam) === '1';
+  const demoWalletStr = Array.isArray(walletParam) ? walletParam[0] : walletParam || '';
+  const queryWallet = isDemoView && demoWalletStr ? demoWalletStr : account?.address;
 
   const holdingQuery = useQuery({
-    queryKey: ['holding', apiBaseUrl, mintStr, account?.address ?? 'none', outputMint],
+    queryKey: ['holding', apiBaseUrl, mintStr, queryWallet ?? 'none', outputMint],
     enabled: Boolean(mintStr),
     queryFn: () =>
       fetchHoldingDetail(apiBaseUrl, mintStr, {
-        walletPubkey: account?.address,
+        walletPubkey: queryWallet,
         outputMint,
       }),
     retry: 1,
@@ -191,6 +198,7 @@ export default function HoldingDetailScreen() {
   };
 
   const canExit =
+    !isDemoView &&
     Boolean(account) &&
     Boolean(holding) &&
     BigInt(holding?.spendableRaw || '0') > 0n &&
@@ -264,9 +272,11 @@ export default function HoldingDetailScreen() {
               </View>
 
               <View style={styles.balanceRow}>
-                <Text style={styles.metricLabel}>Connected Spendable Balance</Text>
+                <Text style={styles.metricLabel}>
+                  {isDemoView ? 'Demo Wallet Balance (Read-Only)' : 'Connected Spendable Balance'}
+                </Text>
                 <Text style={styles.balanceValue}>
-                  {account
+                  {isDemoView || account
                     ? formatTokenAmount(holding.spendableUi, holding.symbol)
                     : 'Wallet not connected (0)'}
                 </Text>
@@ -438,7 +448,19 @@ export default function HoldingDetailScreen() {
             ) : null}
 
             {/* 1-Tap Exit CTA */}
-            {!account ? (
+            {isDemoView ? (
+              <View style={styles.card}>
+                <Text style={styles.helperText}>
+                  Viewing Demo Wallet read-only quote. Connect a funded wallet holding{' '}
+                  {holding.symbol} to execute a live mainnet exit.
+                </Text>
+                {!account ? (
+                  <Pressable style={styles.primaryBtn} onPress={() => void connect()}>
+                    <Text style={styles.primaryBtnText}>Connect Wallet</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : !account ? (
               <Pressable style={styles.primaryBtn} onPress={() => void connect()}>
                 <Text style={styles.primaryBtnText}>
                   Connect Wallet to Exit Position

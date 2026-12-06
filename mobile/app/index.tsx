@@ -454,7 +454,16 @@ export default function HomeScreen() {
               <Pressable
                 key={item.mint}
                 style={styles.holdingCard}
-                onPress={() => router.push(`/holding/${item.mint}`)}
+                onPress={() =>
+                  router.push({
+                    pathname: '/holding/[mint]',
+                    params: {
+                      mint: item.mint,
+                      isDemo: scanQuery.data?.isDemo ? '1' : '0',
+                      wallet: scanQuery.data?.walletPubkey ?? '',
+                    },
+                  })
+                }
               >
                 <View style={styles.rowBetween}>
                   <View style={styles.tokenHeader}>

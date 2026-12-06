@@ -103,9 +103,32 @@ function withExitGuardReleaseSigning(config) {
   });
 }
 
+function withExitGuardProguardRules(config) {
+  return withDangerousMod(config, [
+    'android',
+    async (cfg) => {
+      const proguardPath = path.join(
+        cfg.modRequest.platformProjectRoot,
+        'app/proguard-rules.pro'
+      );
+      if (fs.existsSync(proguardPath)) {
+        let rules = fs.readFileSync(proguardPath, 'utf8');
+        const keepBlock =
+          '\n# ExitGuard MWA / Seeker Connect keep rules\n-keep class com.solana.mobilewalletadapter.** { *; }\n-keep class com.solanamobile.** { *; }\n';
+        if (!rules.includes('com.solanamobile.**')) {
+          rules += keepBlock;
+          fs.writeFileSync(proguardPath, rules, 'utf8');
+        }
+      }
+      return cfg;
+    },
+  ]);
+}
+
 module.exports = function withExitGuardAndroid(config) {
   config = withExitGuardNetworkSecurity(config);
   config = withExitGuardArchitectures(config);
   config = withExitGuardReleaseSigning(config);
+  config = withExitGuardProguardRules(config);
   return config;
 };
