@@ -333,7 +333,8 @@ export function NeuIcon({ name, color = Palette.textSecondary, size = 14 }: NeuI
   }
 
   // external arrow-up-right
-  const box = Math.round(size * 0.6)
+  const head = Math.max(5, Math.round(size * 0.52))
+  const shaftLen = Math.max(6, Math.round(size * 0.72))
   return (
     <View
       style={{
@@ -345,11 +346,22 @@ export function NeuIcon({ name, color = Palette.textSecondary, size = 14 }: NeuI
     >
       <View
         style={{
-          width: box,
-          height: box,
+          position: 'absolute',
+          top: 1,
+          right: 1,
+          width: head,
+          height: head,
           borderTopWidth: 1.75,
           borderRightWidth: 1.75,
           borderColor: color,
+        }}
+      />
+      <View
+        style={{
+          width: shaftLen,
+          height: 1.75,
+          backgroundColor: color,
+          transform: [{ rotate: '-45deg' }, { translateX: 0.5 }, { translateY: 0.5 }],
         }}
       />
     </View>

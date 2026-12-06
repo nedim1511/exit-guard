@@ -403,7 +403,7 @@ export default function HomeScreen() {
               testID="send-local-alert-button"
               accessibilityRole="button"
             >
-              <Text style={[Typography.bodyStrong, styles.alertActionText]}>Send Test Alert (Local)</Text>
+              <Text style={[Typography.body, styles.alertActionText]}>Send Test Alert (Local)</Text>
             </Pressable>
             <Pressable
               style={({ pressed }) => [styles.alertDetailsTrigger, pressed && styles.rowPressed]}
@@ -696,7 +696,8 @@ const styles = StyleSheet.create({
     borderRadius: Spacing.sm,
   },
   alertActionText: {
-    color: Palette.accent,
+    color: Palette.textSecondary,
+    fontWeight: '500',
   },
   alertDetailsTrigger: {
     flexDirection: 'row',
