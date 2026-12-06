@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+
+# Environment & secrets (NEVER commit live keys or signing material)
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+google-services.json
+*firebase-adminsdk*.json
+service-account*.json
+*.jks
+*.keystore
+
+# Build & runtime outputs
+dist/
+build/
+*.db
+*.db-journal
+*.sqlite
+*.log
+.DS_Store
+
+# Expo / React Native / Android
+mobile/.expo/
+mobile/android/app/build/
+mobile/android/.gradle/
+mobile/android/local.properties
