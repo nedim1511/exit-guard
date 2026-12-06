@@ -19,6 +19,8 @@ dist/
 build/
 *.db
 *.db-journal
+*.db-shm
+*.db-wal
 *.sqlite
 *.log
 .DS_Store
