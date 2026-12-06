@@ -11,11 +11,20 @@ export function createIpRateLimiter(options: {
 }) {
   const buckets = new Map<string, Bucket>();
 
+  // Periodically evict expired buckets so memory stays bounded.
+  const cleanupTimer = setInterval(() => {
+    const now = Date.now();
+    for (const [key, bucket] of buckets) {
+      if (now >= bucket.resetAt) {
+        buckets.delete(key);
+      }
+    }
+  }, Math.max(30_000, options.windowMs));
+  cleanupTimer.unref?.();
+
   return (req: Request, res: Response, next: NextFunction): void => {
-    const ip =
-      (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0]?.trim() ||
-      req.ip ||
-      'unknown';
+    // Rely on Express's `trust proxy` resolution rather than raw X-Forwarded-For[0]
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
     const now = Date.now();
     const existing = buckets.get(ip);
 

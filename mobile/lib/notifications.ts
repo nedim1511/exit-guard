@@ -11,6 +11,12 @@ export interface PushSetupResult {
   statusMessage: string;
 }
 
+export interface DeepLinkTarget {
+  mint: string;
+  isDemo: boolean;
+  wallet?: string;
+}
+
 const BASE58_MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 export function configureForegroundNotifications(): void {
@@ -89,6 +95,8 @@ export async function initializeNotificationsAndPushToken(): Promise<PushSetupRe
 export async function scheduleLocalTestAlert(params: {
   mint: string;
   symbol?: string;
+  isDemo?: boolean;
+  wallet?: string;
 }): Promise<string> {
   await ensureNotificationChannel();
 
@@ -106,6 +114,10 @@ export async function scheduleLocalTestAlert(params: {
   }
 
   const label = params.symbol || `${params.mint.slice(0, 4)}...${params.mint.slice(-4)}`;
+  const query = new URLSearchParams();
+  if (params.isDemo) query.set('isDemo', '1');
+  if (params.wallet) query.set('wallet', params.wallet);
+  const qs = query.toString();
 
   return Notifications.scheduleNotificationAsync({
     content: {
@@ -113,7 +125,9 @@ export async function scheduleLocalTestAlert(params: {
       body: 'Simulated -20% alert. Tap to open holding & fetch a fresh Jupiter quote.',
       data: {
         mint: params.mint,
-        url: `exitguard://holding/${params.mint}`,
+        url: `exitguard://holding/${params.mint}${qs ? `?${qs}` : ''}`,
+        isDemo: params.isDemo ? '1' : '0',
+        wallet: params.wallet || '',
         isTestAlert: 'true',
       },
       sound: 'default',
@@ -128,15 +142,27 @@ export async function scheduleLocalTestAlert(params: {
 export function extractDeepLinkMintFromData(
   data: Record<string, unknown> | undefined | null
 ): string | null {
+  return extractDeepLinkTargetFromData(data)?.mint ?? null;
+}
+
+export function extractDeepLinkTargetFromData(
+  data: Record<string, unknown> | undefined | null
+): DeepLinkTarget | null {
   if (!data) return null;
 
   const rawMint = typeof data.mint === 'string' ? data.mint.trim() : '';
-  if (BASE58_MINT_RE.test(rawMint)) {
-    return rawMint;
-  }
-
   const rawUrl = typeof data.url === 'string' ? data.url.trim() : '';
-  return extractDeepLinkMintFromUrl(rawUrl);
+  const mint = BASE58_MINT_RE.test(rawMint)
+    ? rawMint
+    : extractDeepLinkMintFromUrl(rawUrl);
+
+  if (!mint) return null;
+
+  const rawWallet = typeof data.wallet === 'string' ? data.wallet.trim() : '';
+  const wallet = BASE58_MINT_RE.test(rawWallet) ? rawWallet : undefined;
+  const isDemo = data.isDemo === '1' || data.isDemo === true;
+
+  return { mint, isDemo, wallet };
 }
 
 export function extractDeepLinkMintFromUrl(url: string | null | undefined): string | null {

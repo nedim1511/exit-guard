@@ -1,4 +1,4 @@
-import { Keypair } from '@solana/web3.js';
+import { Keypair, PublicKey } from '@solana/web3.js';
 import { describe, expect, it, vi } from 'vitest';
 import { OUTPUT_TOKENS, loadConfig } from '../src/config';
 import { ExitGuardStore, createDatabase } from '../src/db';
@@ -8,18 +8,20 @@ import type { PushService } from '../src/services/push';
 import type { ScannerService } from '../src/services/scanner';
 import { SolanaService } from '../src/services/solana';
 
+const MINT_BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+const POOL_A = '5zpyutJu9ee6jFymDGoK7F6S5Kczqtc9FomP3ueKuyA9';
+const POOL_B = 'PoolBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
+
 describe('ExitGuard core services', () => {
-  it('poller batches /pools/multi, records snapshots, and triggers -20% alert once per cooldown', async () => {
+  it('poller skips null reserves, retries failed deliveries, and re-arms only on recovery', async () => {
     const db = createDatabase(':memory:');
     const store = new ExitGuardStore(db);
     const wallet = Keypair.generate().publicKey.toBase58();
-    const mint = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
-    const pool = '5zpyutJu9ee6jFymDGoK7F6S5Kczqtc9FomP3ueKuyA9';
-    const nowIso = new Date().toISOString();
+    const nowIso = '2026-12-06T00:00:00.000Z';
 
-    store.upsertWatchedPool({
-      poolAddress: pool,
-      mint,
+    store.pinMintPool({
+      poolAddress: POOL_A,
+      mint: MINT_BONK,
       poolName: 'BONK / SOL',
       reserveUsd: 100_000,
       nowIso,
@@ -28,155 +30,310 @@ describe('ExitGuard core services', () => {
     store.upsertDeviceWatch({
       walletPubkey: wallet,
       pushToken: 'fcm-token-xyz12345',
-      mint,
-      poolAddress: pool,
+      mint: MINT_BONK,
+      poolAddress: POOL_A,
       thresholdPct: 20,
+      baselineReserveUsd: 100_000,
       nowIso,
     });
 
-    const coingecko = {
-      getPoolsMulti: vi.fn().mockResolvedValue(
-        new Map([
-          [
-            pool,
-            {
-              address: pool,
-              name: 'BONK / SOL',
-              reserveInUsd: 78_000, // -22% drop from 100,000 baseline
-              poolCreatedAt: '2026-05-01T00:00:00Z',
-              baseTokenAddress: mint,
-              quoteTokenAddress: 'So11111111111111111111111111111111111111112',
-              baseTokenPriceUsd: 0.00001,
-              quoteTokenPriceUsd: 100,
-            },
-          ],
-        ])
-      ),
-    } as unknown as CoinGeckoService;
-
-    const push = {
-      sendAlert: vi.fn().mockResolvedValue({
-        sent: true,
-        provider: 'fcm',
-        messageId: 'alert-1',
-      }),
-    } as unknown as PushService;
-
-    const scanner = {
-      scanWallet: vi.fn(),
-    } as unknown as ScannerService;
-
-    const config = loadConfig({
-      sqlitePath: ':memory:',
-      demoWalletPubkey: '',
-    });
-
+    const getPoolsMulti = vi.fn();
+    const coingecko = { getPoolsMulti } as unknown as CoinGeckoService;
+    const sendAlert = vi.fn();
+    const push = { sendAlert } as unknown as PushService;
+    const scanner = { scanWallet: vi.fn() } as unknown as ScannerService;
+    const config = loadConfig({ sqlitePath: ':memory:', demoWalletPubkey: '' });
     const poller = new ReservePollerService(config, store, coingecko, push, scanner);
-    const first = await poller.runCycle();
-    expect(first.polledPools).toBe(1);
-    expect(first.snapshotsRecorded).toBe(1);
-    expect(first.alertsTriggered).toBe(1);
-    expect(push.sendAlert).toHaveBeenCalledTimes(1);
 
-    // Second cycle inside cooldown should record snapshot but not re-alert
-    const second = await poller.runCycle();
-    expect(second.snapshotsRecorded).toBe(1);
-    expect(second.alertsTriggered).toBe(0);
-    expect(push.sendAlert).toHaveBeenCalledTimes(1);
+    // 1. Null reserve from CoinGecko must NOT trigger a false 100% drop or record a $0 snapshot
+    getPoolsMulti.mockResolvedValueOnce(
+      new Map([
+        [
+          POOL_A,
+          {
+            address: POOL_A,
+            name: 'BONK / SOL',
+            reserveInUsd: null,
+            poolCreatedAt: null,
+            baseTokenAddress: MINT_BONK,
+            quoteTokenAddress: null,
+            baseTokenPriceUsd: null,
+            quoteTokenPriceUsd: null,
+          },
+        ],
+      ])
+    );
+    const nullCycle = await poller.runCycle();
+    expect(nullCycle.snapshotsRecorded).toBe(0);
+    expect(nullCycle.alertsTriggered).toBe(0);
+    expect(sendAlert).not.toHaveBeenCalled();
 
-    // Deleting the last watch on a non-demo pool stops polling it
-    store.deleteDeviceWatch(wallet, mint);
+    // 2. Transient FCM failure must NOT set alert_active = 1
+    getPoolsMulti.mockResolvedValueOnce(
+      new Map([
+        [
+          POOL_A,
+          {
+            address: POOL_A,
+            name: 'BONK / SOL',
+            reserveInUsd: 78_000,
+            poolCreatedAt: null,
+            baseTokenAddress: MINT_BONK,
+            quoteTokenAddress: null,
+            baseTokenPriceUsd: 0.00001,
+            quoteTokenPriceUsd: 100,
+          },
+        ],
+      ])
+    );
+    sendAlert.mockResolvedValueOnce({
+      sent: false,
+      provider: 'fcm',
+      reason: 'Transient 503',
+    });
+    const failedCycle = await poller.runCycle();
+    expect(failedCycle.alertsTriggered).toBe(0);
+    expect(store.getWatchesForWallet(wallet)[0].alert_active).toBe(0);
+
+    // 3. Clear retry backoff & succeed -> marks alert_active = 1
+    db.prepare('UPDATE device_watches SET last_attempt_at = NULL').run();
+    getPoolsMulti.mockResolvedValueOnce(
+      new Map([
+        [
+          POOL_A,
+          {
+            address: POOL_A,
+            name: 'BONK / SOL',
+            reserveInUsd: 78_000,
+            poolCreatedAt: null,
+            baseTokenAddress: MINT_BONK,
+            quoteTokenAddress: null,
+            baseTokenPriceUsd: 0.00001,
+            quoteTokenPriceUsd: 100,
+          },
+        ],
+      ])
+    );
+    sendAlert.mockResolvedValueOnce({
+      sent: true,
+      provider: 'fcm',
+      messageId: 'alert-1',
+    });
+    const okCycle = await poller.runCycle();
+    expect(okCycle.alertsTriggered).toBe(1);
+    expect(store.getWatchesForWallet(wallet)[0].alert_active).toBe(1);
+    expect(sendAlert).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        body: expect.stringContaining('2026-12-06 00:00 UTC'),
+      })
+    );
+
+    // 4. Subsequent cycle while still down does NOT spam
+    getPoolsMulti.mockResolvedValueOnce(
+      new Map([
+        [
+          POOL_A,
+          {
+            address: POOL_A,
+            name: 'BONK / SOL',
+            reserveInUsd: 75_000,
+            poolCreatedAt: null,
+            baseTokenAddress: MINT_BONK,
+            quoteTokenAddress: null,
+            baseTokenPriceUsd: 0.00001,
+            quoteTokenPriceUsd: 100,
+          },
+        ],
+      ])
+    );
+    const stillDown = await poller.runCycle();
+    expect(stillDown.alertsTriggered).toBe(0);
+
+    // 5. Deleting the last watch stops polling the non-demo pool
+    store.deleteDeviceWatch(wallet, MINT_BONK);
     expect(store.getPolledPools()).toHaveLength(0);
   });
 
-  it('resets baseline when top pool changes for a mint', () => {
+  it('prevents an in-flight poll of pool A from undoing a mint repin to pool B', async () => {
     const db = createDatabase(':memory:');
     const store = new ExitGuardStore(db);
     const wallet = Keypair.generate().publicKey.toBase58();
-    const mint = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
-    const poolA = 'PoolAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
-    const poolB = 'PoolBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
 
-    store.upsertWatchedPool({
-      poolAddress: poolA,
-      mint,
-      poolName: 'Token / SOL A',
+    store.pinMintPool({
+      poolAddress: POOL_A,
+      mint: MINT_BONK,
+      poolName: 'BONK / SOL A',
       reserveUsd: 50_000,
       nowIso: '2026-12-06T00:00:00Z',
       source: 'user',
     });
     store.upsertDeviceWatch({
       walletPubkey: wallet,
-      pushToken: 'fcm-token-123456',
-      mint,
-      poolAddress: poolA,
+      pushToken: 'fcm-123456',
+      mint: MINT_BONK,
+      poolAddress: POOL_A,
       thresholdPct: 20,
+      baselineReserveUsd: 50_000,
       nowIso: '2026-12-06T00:00:00Z',
     });
 
-    const { pool, resetBaseline } = store.upsertWatchedPool({
-      poolAddress: poolB,
-      mint,
-      poolName: 'Token / USDC B',
+    // Simulate discovery repinning mint -> POOL_B while poll for POOL_A completes concurrently
+    const { resetBaseline } = store.pinMintPool({
+      poolAddress: POOL_B,
+      mint: MINT_BONK,
+      poolName: 'BONK / USDC B',
       reserveUsd: 120_000,
       nowIso: '2026-12-06T01:00:00Z',
       source: 'user',
     });
-
     expect(resetBaseline).toBe(true);
-    expect(pool.pool_address).toBe(poolB);
-    expect(pool.baseline_reserve_usd).toBe(120_000);
-    const watches = store.getWatchesForWallet(wallet);
-    expect(watches[0].pool_address).toBe(poolB);
+
+    // Late poll result for POOL_A updates only POOL_A's reserve row, NEVER mint_pool_pins or device_watches
+    store.updatePolledPoolReserve({
+      poolAddress: POOL_A,
+      poolName: 'BONK / SOL A',
+      reserveUsd: 45_000,
+      nowIso: '2026-12-06T01:00:05Z',
+    });
+
+    expect(store.getPinnedPoolByMint(MINT_BONK)?.pool_address).toBe(POOL_B);
+    expect(store.getWatchesForWallet(wallet)[0].pool_address).toBe(POOL_B);
+    expect(store.getWatchesForWallet(wallet)[0].baseline_reserve_usd).toBe(120_000);
   });
 
-  it('computes exact post-balance delta even when output ATA is newly created', async () => {
+  it('verifies swap receipts strictly: rejects ordinary deposits, non-fee-payer txs, missing metadata, and detects expired blockhash', async () => {
     const solana = new SolanaService('https://api.mainnet-beta.solana.com');
-    const wallet = Keypair.generate().publicKey.toBase58();
-    const inputMint = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+    const wallet = Keypair.generate();
+    const otherPayer = Keypair.generate();
+    const walletStr = wallet.publicKey.toBase58();
 
-    vi.spyOn(solana.connection, 'getTransaction').mockResolvedValue({
+    // 1. Valid swap with newly created output ATA -> confirmed
+    vi.spyOn(solana.connection, 'getTransaction').mockResolvedValueOnce({
       slot: 123_456,
       blockTime: 1_796_550_000,
+      transaction: {
+        message: { staticAccountKeys: [wallet.publicKey, new PublicKey(MINT_BONK)] },
+      },
       meta: {
         err: null,
         preTokenBalances: [
           {
             accountIndex: 1,
-            mint: inputMint,
-            owner: wallet,
+            mint: MINT_BONK,
+            owner: walletStr,
             uiTokenAmount: { amount: '5000000', decimals: 6, uiAmount: 5 },
           },
         ],
         postTokenBalances: [
           {
             accountIndex: 1,
-            mint: inputMint,
-            owner: wallet,
+            mint: MINT_BONK,
+            owner: walletStr,
             uiTokenAmount: { amount: '0', decimals: 6, uiAmount: 0 },
           },
           {
             accountIndex: 2,
             mint: OUTPUT_TOKENS.USDC.mint,
-            owner: wallet,
+            owner: walletStr,
             uiTokenAmount: { amount: '1234567', decimals: 6, uiAmount: 1.234567 },
           },
         ],
       },
     } as never);
 
-    const receipt = await solana.verifySwapReceipt({
+    const ok = await solana.verifySwapReceipt({
       signature: '4'.repeat(88),
-      walletPubkey: wallet,
-      inputMint,
+      walletPubkey: walletStr,
+      inputMint: MINT_BONK,
       outputMint: OUTPUT_TOKENS.USDC.mint,
     });
-
-    expect(receipt.status).toBe('confirmed');
-    if (receipt.status === 'confirmed') {
-      expect(receipt.creditedRaw).toBe('1234567');
-      expect(receipt.creditedUi).toBeCloseTo(1.234567, 6);
-      expect(receipt.spentRaw).toBe('5000000');
+    expect(ok.status).toBe('confirmed');
+    if (ok.status === 'confirmed') {
+      expect(ok.creditedRaw).toBe('1234567');
+      expect(ok.spentRaw).toBe('5000000');
     }
+
+    // 2. Ordinary 5 USDC deposit (spentRaw === 0) MUST return 'unverified', NOT 'confirmed'
+    vi.spyOn(solana.connection, 'getTransaction').mockResolvedValueOnce({
+      slot: 123_457,
+      blockTime: 1_796_550_010,
+      transaction: {
+        message: { staticAccountKeys: [wallet.publicKey] },
+      },
+      meta: {
+        err: null,
+        preTokenBalances: [],
+        postTokenBalances: [
+          {
+            accountIndex: 1,
+            mint: OUTPUT_TOKENS.USDC.mint,
+            owner: walletStr,
+            uiTokenAmount: { amount: '5000000', decimals: 6, uiAmount: 5 },
+          },
+        ],
+      },
+    } as never);
+
+    const deposit = await solana.verifySwapReceipt({
+      signature: '6'.repeat(88),
+      walletPubkey: walletStr,
+      inputMint: MINT_BONK,
+      outputMint: OUTPUT_TOKENS.USDC.mint,
+    });
+    expect(deposit.status).toBe('unverified');
+
+    // 3. Non-fee-payer transaction MUST return 'unverified'
+    vi.spyOn(solana.connection, 'getTransaction').mockResolvedValueOnce({
+      slot: 123_458,
+      blockTime: 1_796_550_020,
+      transaction: {
+        message: { staticAccountKeys: [otherPayer.publicKey, wallet.publicKey] },
+      },
+      meta: {
+        err: null,
+        preTokenBalances: [
+          {
+            accountIndex: 1,
+            mint: MINT_BONK,
+            owner: walletStr,
+            uiTokenAmount: { amount: '5000000', decimals: 6, uiAmount: 5 },
+          },
+        ],
+        postTokenBalances: [
+          {
+            accountIndex: 1,
+            mint: MINT_BONK,
+            owner: walletStr,
+            uiTokenAmount: { amount: '0', decimals: 6, uiAmount: 0 },
+          },
+          {
+            accountIndex: 2,
+            mint: OUTPUT_TOKENS.USDC.mint,
+            owner: walletStr,
+            uiTokenAmount: { amount: '5000000', decimals: 6, uiAmount: 5 },
+          },
+        ],
+      },
+    } as never);
+
+    const wrongPayer = await solana.verifySwapReceipt({
+      signature: '7'.repeat(88),
+      walletPubkey: walletStr,
+      inputMint: MINT_BONK,
+      outputMint: OUTPUT_TOKENS.USDC.mint,
+    });
+    expect(wrongPayer.status).toBe('unverified');
+
+    // 4. Unknown tx past lastValidBlockHeight MUST return 'expired'
+    vi.spyOn(solana.connection, 'getTransaction').mockResolvedValueOnce(null);
+    vi.spyOn(solana.connection, 'getBlockHeight').mockResolvedValueOnce(500_000);
+    const expired = await solana.verifySwapReceipt({
+      signature: '8'.repeat(88),
+      walletPubkey: walletStr,
+      inputMint: MINT_BONK,
+      outputMint: OUTPUT_TOKENS.USDC.mint,
+      lastValidBlockHeight: 499_900,
+    });
+    expect(expired.status).toBe('expired');
   });
 });

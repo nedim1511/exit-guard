@@ -6,6 +6,8 @@ import type { ExitGuardStore } from '../db';
 import type { PushService } from '../services/push';
 import type { ScannerService } from '../services/scanner';
 
+const MAX_WATCHES_PER_WALLET = 10;
+
 const createWatchSchema = z.object({
   walletPubkey: z.string().min(32).max(64),
   mint: z.string().min(32).max(64),
@@ -16,7 +18,6 @@ const createWatchSchema = z.object({
 const testPushSchema = z.object({
   walletPubkey: z.string().min(32).max(64).optional(),
   mint: z.string().min(32).max(64).optional(),
-  pushToken: z.string().min(10).max(512).optional(),
   sessionToken: z.string().min(16).optional(),
 });
 
@@ -41,9 +42,12 @@ export function createWatchRouter(deps: {
   const router = Router();
 
   router.get('/watch', (req, res) => {
-    const rawWallet = typeof req.query.wallet === 'string' ? req.query.wallet.trim() : '';
+    const rawWallet =
+      typeof req.query.wallet === 'string' ? req.query.wallet.trim() : '';
     if (!rawWallet) {
-      res.status(400).json({ error: 'wallet query parameter is required', code: 'INVALID_REQUEST' });
+      res
+        .status(400)
+        .json({ error: 'wallet query parameter is required', code: 'INVALID_REQUEST' });
       return;
     }
 
@@ -51,17 +55,25 @@ export function createWatchRouter(deps: {
     try {
       walletPubkey = new PublicKey(rawWallet).toBase58();
     } catch {
-      res.status(400).json({ error: 'Invalid Solana wallet address', code: 'INVALID_PUBKEY' });
+      res
+        .status(400)
+        .json({ error: 'Invalid Solana wallet address', code: 'INVALID_PUBKEY' });
       return;
     }
 
     const watches = deps.store.getWatchesForWallet(walletPubkey).map((watch) => {
-      const pool = deps.store.getWatchedPoolByMint(watch.mint);
-      const dropPct =
-        pool && pool.baseline_reserve_usd > 0
-          ? ((pool.last_reserve_usd - pool.baseline_reserve_usd) /
-              pool.baseline_reserve_usd) *
-            100
+      const pool = deps.store.getPinnedPoolByMint(watch.mint);
+      const baselineReserveUsd =
+        watch.baseline_reserve_usd > 0
+          ? watch.baseline_reserve_usd
+          : (pool?.baseline_reserve_usd ?? null);
+      const baselineAt = watch.baseline_at || pool?.baseline_at || null;
+      const currentReserveUsd = pool?.last_reserve_usd ?? null;
+      const reserveChangePct =
+        baselineReserveUsd !== null &&
+        currentReserveUsd !== null &&
+        baselineReserveUsd > 0
+          ? ((currentReserveUsd - baselineReserveUsd) / baselineReserveUsd) * 100
           : null;
 
       return {
@@ -69,10 +81,10 @@ export function createWatchRouter(deps: {
         poolAddress: watch.pool_address,
         poolName: pool?.pool_name ?? null,
         thresholdPct: watch.threshold_pct,
-        baselineReserveUsd: pool?.baseline_reserve_usd ?? null,
-        baselineAt: pool?.baseline_at ?? null,
-        currentReserveUsd: pool?.last_reserve_usd ?? null,
-        reserveChangePct: dropPct,
+        baselineReserveUsd,
+        baselineAt,
+        currentReserveUsd,
+        reserveChangePct,
         lastAlertedAt: watch.last_alerted_at,
         createdAt: watch.created_at,
       };
@@ -108,11 +120,21 @@ export function createWatchRouter(deps: {
       return;
     }
 
+    const existingWatches = deps.store.getWatchesForWallet(walletPubkey);
+    const alreadyWatchingMint = existingWatches.some((w) => w.mint === mint);
+    if (!alreadyWatchingMint && existingWatches.length >= MAX_WATCHES_PER_WALLET) {
+      res.status(400).json({
+        error: `Watch limit reached (max ${MAX_WATCHES_PER_WALLET} active watches per wallet)`,
+        code: 'WATCH_LIMIT_REACHED',
+      });
+      return;
+    }
+
     try {
       const pinned = await deps.scanner.pinTopPoolForMint(mint, 'user');
-      if (!pinned) {
+      if (!pinned || pinned.currentReserveUsd === null) {
         res.status(404).json({
-          error: 'No CoinGecko liquidity pool found for this token',
+          error: 'No CoinGecko liquidity pool with valid USD reserve found for this token',
           code: 'POOL_NOT_FOUND',
         });
         return;
@@ -134,6 +156,7 @@ export function createWatchRouter(deps: {
         mint,
         poolAddress: pinned.poolAddress,
         thresholdPct: deps.config.watchThresholdPct,
+        baselineReserveUsd: pinned.currentReserveUsd,
         nowIso,
       });
 
@@ -144,8 +167,8 @@ export function createWatchRouter(deps: {
           poolAddress: watch.pool_address,
           poolName: pinned.poolName,
           thresholdPct: watch.threshold_pct,
-          baselineReserveUsd: pinned.baselineReserveUsd,
-          baselineAt: pinned.baselineAt,
+          baselineReserveUsd: watch.baseline_reserve_usd,
+          baselineAt: watch.baseline_at,
           currentReserveUsd: pinned.currentReserveUsd,
           pushTokenRegistered: Boolean(watch.push_token),
         },
@@ -197,7 +220,9 @@ export function createWatchRouter(deps: {
   router.post('/push/test', async (req, res) => {
     const parsed = testPushSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid push test request', code: 'INVALID_REQUEST' });
+      res
+        .status(400)
+        .json({ error: 'Invalid push test request', code: 'INVALID_REQUEST' });
       return;
     }
 
@@ -231,16 +256,8 @@ export function createWatchRouter(deps: {
       }
     }
 
-    let pushToken = session.push_token || '';
-    if (parsed.data.pushToken?.trim()) {
-      pushToken = parsed.data.pushToken.trim();
-      deps.store.updateSessionPushToken(
-        session.session_token,
-        pushToken,
-        new Date().toISOString()
-      );
-    }
-
+    // Strictly send ONLY to the push token bound to this verified session.
+    const pushToken = session.push_token || '';
     const targetMint =
       parsed.data.mint || '5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupump';
 
@@ -249,7 +266,7 @@ export function createWatchRouter(deps: {
         sent: false,
         provider: 'unconfigured',
         error:
-          'No device push token registered (emulator may lack Google Play Services; use Local Test Alert)',
+          'No device push token registered on this session (emulator may lack Google Play Services; use Local Test Alert)',
         code: 'NO_PUSH_TOKEN',
       });
       return;

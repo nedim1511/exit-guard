@@ -34,7 +34,21 @@ export type QuoteResult =
       reason: string;
     };
 
+const MAX_QUOTE_CACHE_ENTRIES = 500;
+const QUOTE_CACHE_TTL_MS = 12_000;
+const BUDGET_WINDOW_MS = 60_000;
+const MAX_TOTAL_REQ_PER_MIN = 55;
+const MAX_SCAN_REQ_PER_MIN = 45; // Always reserve >= 10 req/min for swap builds
+
+export const MAX_PRIORITY_FEE_LAMPORTS = 1_000_000; // 0.001 SOL cap
+
 export class JupiterService {
+  private readonly quoteCache = new Map<
+    string,
+    { result: QuoteResult; expiresAt: number }
+  >();
+  private readonly requestTimestamps: number[] = [];
+
   constructor(
     private readonly baseUrl: string,
     private readonly apiKey: string,
@@ -52,13 +66,48 @@ export class JupiterService {
     return headers;
   }
 
+  private consumeBudget(priority: 'scan' | 'swap'): boolean {
+    const now = Date.now();
+    while (
+      this.requestTimestamps.length > 0 &&
+      now - this.requestTimestamps[0] >= BUDGET_WINDOW_MS
+    ) {
+      this.requestTimestamps.shift();
+    }
+    const limit = priority === 'swap' ? MAX_TOTAL_REQ_PER_MIN : MAX_SCAN_REQ_PER_MIN;
+    if (this.requestTimestamps.length >= limit) {
+      return false;
+    }
+    this.requestTimestamps.push(now);
+    return true;
+  }
+
   async getQuote(params: {
     inputMint: string;
     outputMint: string;
     amountRaw: string;
     slippageBps?: number;
+    fresh?: boolean;
+    priority?: 'scan' | 'swap';
   }): Promise<QuoteResult> {
     const slippageBps = params.slippageBps ?? 150;
+    const priority = params.priority ?? (params.fresh ? 'swap' : 'scan');
+    const cacheKey = `${params.inputMint}:${params.outputMint}:${params.amountRaw}:${slippageBps}`;
+
+    if (!params.fresh) {
+      const cached = this.quoteCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.result;
+      }
+    }
+
+    if (!this.consumeBudget(priority)) {
+      return {
+        status: 'provider_unavailable',
+        reason: 'Jupiter quote budget saturated; retry shortly',
+      };
+    }
+
     const url = new URL(`${this.baseUrl}/quote`);
     url.searchParams.set('inputMint', params.inputMint);
     url.searchParams.set('outputMint', params.outputMint);
@@ -76,20 +125,31 @@ export class JupiterService {
 
       if (!res.ok) {
         const text = await res.text().catch(() => '');
-        const lower = text.toLowerCase();
-        if (
-          res.status === 400 ||
-          res.status === 404 ||
-          lower.includes('no route') ||
-          lower.includes('no_routes_found') ||
-          lower.includes('not tradable') ||
-          lower.includes('route not found')
-        ) {
-          return {
+        let errorCode = '';
+        try {
+          const parsed = JSON.parse(text) as { errorCode?: string; error?: string };
+          errorCode = String(parsed.errorCode || parsed.error || '').toUpperCase();
+        } catch {
+          errorCode = text.toUpperCase();
+        }
+
+        const isKnownNoRoute =
+          errorCode.includes('NO_ROUTES_FOUND') ||
+          errorCode.includes('COULD_NOT_FIND_ANY_ROUTE') ||
+          errorCode.includes('TOKEN_NOT_TRADABLE') ||
+          errorCode.includes('ROUTE_NOT_FOUND') ||
+          errorCode.includes('NO ROUTE') ||
+          errorCode.includes('NOT TRADABLE');
+
+        if (isKnownNoRoute) {
+          const noRoute: QuoteResult = {
             status: 'no_route',
             reason: 'No executable Jupiter route for full position',
           };
+          this.cacheQuote(cacheKey, noRoute);
+          return noRoute;
         }
+
         return {
           status: 'provider_unavailable',
           reason: `Jupiter quote HTTP ${res.status}`,
@@ -115,7 +175,7 @@ export class JupiterService {
       const impactNum =
         data.priceImpactPct !== undefined ? Number(data.priceImpactPct) : NaN;
 
-      return {
+      const ok: QuoteResult = {
         status: 'ok',
         quoteResponse: data,
         inAmountRaw: data.inAmount,
@@ -124,6 +184,8 @@ export class JupiterService {
         priceImpactPct: Number.isFinite(impactNum) ? impactNum : null,
         routeLabels,
       };
+      this.cacheQuote(cacheKey, ok);
+      return ok;
     } catch (err) {
       return {
         status: 'provider_unavailable',
@@ -134,6 +196,17 @@ export class JupiterService {
     }
   }
 
+  private cacheQuote(key: string, result: QuoteResult): void {
+    if (this.quoteCache.size >= MAX_QUOTE_CACHE_ENTRIES) {
+      const oldest = this.quoteCache.keys().next().value;
+      if (oldest !== undefined) this.quoteCache.delete(oldest);
+    }
+    this.quoteCache.set(key, {
+      result,
+      expiresAt: Date.now() + QUOTE_CACHE_TTL_MS,
+    });
+  }
+
   async buildSwapTransaction(params: {
     quoteResponse: JupiterQuoteResponse;
     userPublicKey: string;
@@ -141,7 +214,12 @@ export class JupiterService {
     swapTransactionBase64: string;
     lastValidBlockHeight: number | null;
     prioritizationFeeLamports: number | null;
+    maxPriorityFeeLamports: number;
   }> {
+    if (!this.consumeBudget('swap')) {
+      throw new Error('Jupiter swap budget saturated; retry in a moment');
+    }
+
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12_000);
 
@@ -155,7 +233,12 @@ export class JupiterService {
           wrapAndUnwrapSol: true,
           dynamicComputeUnitLimit: true,
           dynamicSlippage: false,
-          prioritizationFeeLamports: 'auto',
+          prioritizationFeeLamports: {
+            priorityLevelWithMaxLamports: {
+              maxLamports: MAX_PRIORITY_FEE_LAMPORTS,
+              priorityLevel: 'medium',
+            },
+          },
         }),
         signal: controller.signal,
       });
@@ -179,6 +262,7 @@ export class JupiterService {
         swapTransactionBase64: payload.swapTransaction,
         lastValidBlockHeight: payload.lastValidBlockHeight ?? null,
         prioritizationFeeLamports: payload.prioritizationFeeLamports ?? null,
+        maxPriorityFeeLamports: MAX_PRIORITY_FEE_LAMPORTS,
       };
     } finally {
       clearTimeout(timeout);

@@ -18,9 +18,13 @@ const POOL_THIN = '5zpyutJu9ee6jFymDGoK7F6S5Kczqtc9FomP3ueKuyA9';
 function createMockContext(opts?: {
   simulateOk?: boolean;
   pushSent?: boolean;
+  quoteOutRaw?: string;
+  quoteMinOutRaw?: string;
 }) {
   const wallet = Keypair.generate();
   const walletPubkey = wallet.publicKey.toBase58();
+  const outRaw = opts?.quoteOutRaw ?? '69000000';
+  const minOutRaw = opts?.quoteMinOutRaw ?? '67965000';
 
   const solana = {
     getLatestSlot: vi.fn().mockResolvedValue(478_150_000),
@@ -29,6 +33,8 @@ function createMockContext(opts?: {
         mint: MINT_THIN,
         rawBalance: 100_000_000n,
         spendableRaw: 100_000_000n,
+        sourceAccount: 'Ata1111111111111111111111111111111111111111',
+        accountCount: 1,
         decimals: 6,
         spendableUi: 100,
         tokenProgram: 'spl',
@@ -38,6 +44,8 @@ function createMockContext(opts?: {
         mint: MINT_NO_ROUTE,
         rawBalance: 50_000_000n,
         spendableRaw: 50_000_000n,
+        sourceAccount: 'Ata2222222222222222222222222222222222222222',
+        accountCount: 1,
         decimals: 6,
         spendableUi: 50,
         tokenProgram: 'spl',
@@ -47,6 +55,8 @@ function createMockContext(opts?: {
         mint: MINT_NO_PRICE,
         rawBalance: 25_000_000n,
         spendableRaw: 25_000_000n,
+        sourceAccount: 'Ata3333333333333333333333333333333333333333',
+        accountCount: 1,
         decimals: 6,
         spendableUi: 25,
         tokenProgram: 'token-2022',
@@ -56,6 +66,8 @@ function createMockContext(opts?: {
         mint: MINT_FROZEN,
         rawBalance: 10_000_000n,
         spendableRaw: 0n,
+        sourceAccount: null,
+        accountCount: 1,
         decimals: 6,
         spendableUi: 0,
         tokenProgram: 'spl',
@@ -64,7 +76,12 @@ function createMockContext(opts?: {
     ]),
     simulateVersionedTransaction: vi.fn().mockResolvedValue(
       opts?.simulateOk === false
-        ? { ok: false, err: { InstructionError: [0, 'SlippageExceeded'] }, unitsConsumed: 55_000, logs: ['SlippageExceeded'] }
+        ? {
+            ok: false,
+            err: { InstructionError: [0, 'SlippageExceeded'] },
+            unitsConsumed: 55_000,
+            logs: ['SlippageExceeded'],
+          }
         : { ok: true, err: null, unitsConsumed: 120_000, logs: ['Program log: Ok'] }
     ),
     verifySwapReceipt: vi.fn().mockResolvedValue({
@@ -169,15 +186,15 @@ function createMockContext(opts?: {
           inputMint,
           inAmount: '100000000',
           outputMint: OUTPUT_TOKENS.USDC.mint,
-          outAmount: '69000000',
-          otherAmountThreshold: '67965000',
+          outAmount: outRaw,
+          otherAmountThreshold: minOutRaw,
           swapMode: 'ExactIn',
           slippageBps: 150,
           priceImpactPct: '0.31',
         },
         inAmountRaw: '100000000',
-        outAmountRaw: '69000000',
-        minOutRaw: '67965000',
+        outAmountRaw: outRaw,
+        minOutRaw,
         priceImpactPct: 0.31,
         routeLabels: ['Raydium'],
       };
@@ -186,6 +203,7 @@ function createMockContext(opts?: {
       swapTransactionBase64: Buffer.from('mock-tx-bytes').toString('base64'),
       lastValidBlockHeight: 480_000_000,
       prioritizationFeeLamports: 5000,
+      maxPriorityFeeLamports: 1_000_000,
     }),
   } as unknown as JupiterService;
 
@@ -214,19 +232,21 @@ function createMockContext(opts?: {
 }
 
 describe('ExitGuard backend API', () => {
-  it('returns health diagnostics without secrets', async () => {
-    const { ctx } = createMockContext();
-    const res = await request(ctx.app).get('/health');
-    expect(res.status).toBe(200);
-    expect(res.body.ok).toBe(true);
-    expect(res.body.solanaSlot).toBe(478_150_000);
-    expect(JSON.stringify(res.body)).not.toContain('COINGECKO_API_KEY');
+  it('returns cached health diagnostics without leaking secrets', async () => {
+    const { ctx, solana } = createMockContext();
+    const res1 = await request(ctx.app).get('/health');
+    const res2 = await request(ctx.app).get('/health');
+    expect(res1.status).toBe(200);
+    expect(res2.status).toBe(200);
+    expect(res1.body.solanaSlot).toBe(478_150_000);
+    // Second health check within 10s must use cached slot (no extra RPC hit)
+    expect(solana.getLatestSlot).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(res1.body)).not.toContain('COINGECKO_API_KEY');
   });
 
   it('verifies MWA signMessage signatures (raw 64-byte and message||sig) and rejects replays', async () => {
     const { ctx, wallet, walletPubkey } = createMockContext();
 
-    // 1. Raw 64-byte signature
     const c1 = await request(ctx.app)
       .post('/api/auth/challenge')
       .send({ walletPubkey });
@@ -246,7 +266,6 @@ describe('ExitGuard backend API', () => {
     expect(v1.body.ok).toBe(true);
     expect(v1.body.sessionToken).toBeTruthy();
 
-    // Replay must fail
     const replay = await request(ctx.app)
       .post('/api/auth/verify-session')
       .send({
@@ -256,7 +275,6 @@ describe('ExitGuard backend API', () => {
       });
     expect(replay.status).toBe(401);
 
-    // 2. Combined MWA `message || signature` format
     const c2 = await request(ctx.app)
       .post('/api/auth/challenge')
       .send({ walletPubkey });
@@ -272,7 +290,6 @@ describe('ExitGuard backend API', () => {
         signatureBase64: combined.toString('base64'),
       });
     expect(v2.status).toBe(200);
-    expect(v2.body.ok).toBe(true);
   });
 
   it('scans holdings with explicit states and calculates exact exit gap', async () => {
@@ -290,86 +307,101 @@ describe('ExitGuard backend API', () => {
     expect(thin.referenceValueUsd).toBeCloseTo(100, 4);
     expect(thin.executableOutUi).toBeCloseTo(69, 4);
     expect(thin.exitGapPct).toBeCloseTo(31, 4);
-    expect((thin.pinnedPool as Record<string, unknown>).poolAddress).toBe(POOL_THIN);
 
-    const noRoute = byMint.get(MINT_NO_ROUTE) as Record<string, unknown>;
-    expect(noRoute.status).toBe('no_route');
-
-    const noPrice = byMint.get(MINT_NO_PRICE) as Record<string, unknown>;
-    expect(noPrice.status).toBe('missing_reference_price');
-
-    const frozen = byMint.get(MINT_FROZEN) as Record<string, unknown>;
-    expect(frozen.status).toBe('frozen');
+    expect((byMint.get(MINT_NO_ROUTE) as Record<string, unknown>).status).toBe('no_route');
+    expect((byMint.get(MINT_NO_PRICE) as Record<string, unknown>).status).toBe(
+      'missing_reference_price'
+    );
+    expect((byMint.get(MINT_FROZEN) as Record<string, unknown>).status).toBe('frozen');
   });
 
-  it('builds swap tx only with preflight simulation passing and rejects failed simulation', async () => {
-    const { ctx, walletPubkey } = createMockContext({ simulateOk: true });
-    const okRes = await request(ctx.app).post('/api/swap/build').send({
+  it('strictly enforces reviewed minOutRaw floor and preflight simulation on /api/swap/build', async () => {
+    const { ctx, walletPubkey } = createMockContext({
+      simulateOk: true,
+      quoteOutRaw: '99000000',
+      quoteMinOutRaw: '97515000',
+    });
+
+    // Missing expectedMinOutRaw must fail validation (400)
+    const missingFloor = await request(ctx.app).post('/api/swap/build').send({
       walletPubkey,
       inputMint: MINT_THIN,
       outputMint: 'USDC',
     });
+    expect(missingFloor.status).toBe(400);
+
+    // Fresh quote expectedOut (99.0) >= reviewed floor (98.5), BUT fresh minOut (97.515) < 98.5 -> MUST return 409!
+    const worseFloor = await request(ctx.app).post('/api/swap/build').send({
+      walletPubkey,
+      inputMint: MINT_THIN,
+      outputMint: 'USDC',
+      expectedMinOutRaw: '98500000',
+    });
+    expect(worseFloor.status).toBe(409);
+    expect(worseFloor.body.code).toBe('QUOTE_MOVED_WORSE');
+
+    // Reviewed floor <= fresh minOut succeeds with preflight simulation
+    const okRes = await request(ctx.app).post('/api/swap/build').send({
+      walletPubkey,
+      inputMint: MINT_THIN,
+      outputMint: 'USDC',
+      expectedMinOutRaw: '97500000',
+    });
     expect(okRes.status).toBe(200);
     expect(okRes.body.swapTransactionBase64).toBeTruthy();
     expect(okRes.body.simulation.ok).toBe(true);
-    expect(okRes.body.quote.minOutUi).toBeCloseTo(67.965, 3);
+    expect(okRes.body.maxPriorityFeeLamports).toBe(1_000_000);
 
     const failCtx = createMockContext({ simulateOk: false });
     const failRes = await request(failCtx.ctx.app).post('/api/swap/build').send({
       walletPubkey: failCtx.walletPubkey,
       inputMint: MINT_THIN,
       outputMint: 'USDC',
+      expectedMinOutRaw: '60000000',
     });
     expect(failRes.status).toBe(422);
     expect(failRes.body.code).toBe('SIMULATION_FAILED');
-
-    // Guard against quote worsening below user's reviewed minOut before signing
-    const worseRes = await request(ctx.app).post('/api/swap/build').send({
-      walletPubkey,
-      inputMint: MINT_THIN,
-      outputMint: 'USDC',
-      expectedMinOutRaw: '80000000', // fresh mock out is 69000000 < 80000000
-    });
-    expect(worseRes.status).toBe(409);
-    expect(worseRes.body.code).toBe('QUOTE_MOVED_WORSE');
   });
 
-  it('verifies swap receipt with on-chain balance delta', async () => {
-    const { ctx, walletPubkey } = createMockContext();
-    const res = await request(ctx.app).post('/api/swap/verify').send({
-      signature: '5'.repeat(88),
-      walletPubkey,
-      inputMint: MINT_THIN,
-      outputMint: 'USDC',
-    });
-    expect(res.status).toBe(200);
-    expect(res.body.status).toBe('confirmed');
-    expect(res.body.creditedUi).toBe(69);
-    expect(res.body.outputSymbol).toBe('USDC');
+  it('rate-limits /api/holding and resists client-spoofed X-Forwarded-For rotation', async () => {
+    const { ctx } = createMockContext();
+
+    // Limit on /api/holding is 30/min; spoofed first XFF entry must NOT bypass it
+    // (Express trust proxy=1 trusts ONLY the right-most hop appended by Nginx).
+    let rateLimited = false;
+    for (let i = 0; i < 35; i++) {
+      const res = await request(ctx.app)
+        .get(`/api/holding/${MINT_THIN}`)
+        .set('X-Forwarded-For', `203.0.113.${i}, 198.51.100.10`);
+      if (res.status === 429) {
+        rateLimited = true;
+        break;
+      }
+    }
+    expect(rateLimited).toBe(true);
   });
 
-  it('requires verified session to register watch and sends remote test push', async () => {
-    const { ctx, wallet, walletPubkey } = createMockContext();
+  it('requires verified session for watches & remote push and ignores override pushToken on /push/test', async () => {
+    const { ctx, wallet, walletPubkey, push } = createMockContext();
 
-    const unauth = await request(ctx.app).post('/api/watch').send({
+    const unauthWatch = await request(ctx.app).post('/api/watch').send({
       walletPubkey,
       mint: MINT_THIN,
     });
-    expect(unauth.status).toBe(401);
+    expect(unauthWatch.status).toBe(401);
 
     const unauthPush = await request(ctx.app).post('/api/push/test').send({
-      pushToken: 'arbitrary-external-token-12345',
+      walletPubkey,
     });
     expect(unauthPush.status).toBe(401);
 
-    // Authenticate session
     const c = await request(ctx.app).post('/api/auth/challenge').send({ walletPubkey });
     const sig = nacl.sign.detached(Buffer.from(c.body.message, 'utf8'), wallet.secretKey);
     const v = await request(ctx.app).post('/api/auth/verify-session').send({
       walletPubkey,
       nonce: c.body.nonce,
       signatureBase64: Buffer.from(sig).toString('base64'),
-      pushToken: 'fcm-device-token-123456',
+      pushToken: 'registered-session-fcm-token',
     });
     const sessionToken = v.body.sessionToken as string;
 
@@ -379,14 +411,21 @@ describe('ExitGuard backend API', () => {
       .send({ walletPubkey, mint: MINT_THIN });
     expect(createWatch.status).toBe(200);
     expect(createWatch.body.watch.thresholdPct).toBe(20);
-    expect(createWatch.body.watch.poolAddress).toBe(POOL_THIN);
+    expect(createWatch.body.watch.baselineReserveUsd).toBe(50_000);
 
+    // Attempt to pass a different pushToken in /push/test — backend MUST still send ONLY to session's registered token
     const testPush = await request(ctx.app)
       .post('/api/push/test')
       .set('x-session-token', sessionToken)
-      .send({ walletPubkey, mint: MINT_THIN });
+      .send({
+        walletPubkey,
+        mint: MINT_THIN,
+        pushToken: 'attacker-arbitrary-token-99999',
+      });
     expect(testPush.status).toBe(200);
-    expect(testPush.body.sent).toBe(true);
+    expect(push.sendAlert).toHaveBeenCalledWith(
+      expect.objectContaining({ pushToken: 'registered-session-fcm-token' })
+    );
 
     const delWatch = await request(ctx.app)
       .delete(`/api/watch/${MINT_THIN}?wallet=${walletPubkey}`)

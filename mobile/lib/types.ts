@@ -3,6 +3,8 @@ export type OutputMintSymbol = 'USDC' | 'SKR';
 export type HoldingQuoteStatus =
   | 'executable'
   | 'no_route'
+  | 'no_balance'
+  | 'already_in_output'
   | 'missing_reference_price'
   | 'provider_unavailable'
   | 'quote_expired'
@@ -78,8 +80,10 @@ export interface WalletScanResponse {
 
 export interface SwapBuildResponse {
   swapTransactionBase64: string;
+  txMessageHash: string | null;
   lastValidBlockHeight: number | null;
   prioritizationFeeLamports: number | null;
+  maxPriorityFeeLamports?: number;
   simulation: {
     ok: boolean;
     unitsConsumed: number | null;
@@ -102,7 +106,7 @@ export interface SwapBuildResponse {
 }
 
 export interface SwapVerifyResponse {
-  status: 'pending' | 'confirmed' | 'failed';
+  status: 'pending' | 'confirmed' | 'failed' | 'unverified' | 'expired';
   signature: string;
   slot?: number;
   blockTime?: number | null;
@@ -114,6 +118,7 @@ export interface SwapVerifyResponse {
   inputMint?: string;
   spentRaw?: string;
   explorerUrl: string;
+  reason?: string;
   err?: unknown;
 }
 

@@ -2,16 +2,21 @@ import { PublicKey } from '@solana/web3.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { resolveOutputToken, type AppConfig } from '../config';
+import type { ExitGuardStore } from '../db';
 import { JupiterService } from '../services/jupiter';
-import { rawToUi, SolanaService } from '../services/solana';
+import {
+  computeTransactionMessageHash,
+  rawToUi,
+  SolanaService,
+} from '../services/solana';
 
 const buildSchema = z.object({
   walletPubkey: z.string().min(32).max(64),
   inputMint: z.string().min(32).max(64),
   outputMint: z.enum(['USDC', 'SKR']).default('USDC'),
   amountRaw: z.string().regex(/^\d+$/).optional(),
-  expectedMinOutRaw: z.string().regex(/^\d+$/).optional(),
-  slippageBps: z.number().int().min(10).max(2500).default(150),
+  expectedMinOutRaw: z.string().regex(/^\d+$/),
+  slippageBps: z.number().int().min(10).max(500).default(150),
 });
 
 const verifySchema = z.object({
@@ -19,10 +24,13 @@ const verifySchema = z.object({
   walletPubkey: z.string().min(32).max(64),
   inputMint: z.string().min(32).max(64),
   outputMint: z.enum(['USDC', 'SKR']).default('USDC'),
+  lastValidBlockHeight: z.number().int().positive().nullable().optional(),
+  txMessageHash: z.string().length(64).nullable().optional(),
 });
 
 export function createSwapRouter(deps: {
   config: AppConfig;
+  store: ExitGuardStore;
   solana: SolanaService;
   jupiter: JupiterService;
 }) {
@@ -31,7 +39,10 @@ export function createSwapRouter(deps: {
   router.post('/build', async (req, res) => {
     const parsed = buildSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid swap build request', code: 'INVALID_REQUEST' });
+      res.status(400).json({
+        error: 'Invalid swap build request (walletPubkey, inputMint, expectedMinOutRaw required)',
+        code: 'INVALID_REQUEST',
+      });
       return;
     }
 
@@ -80,6 +91,8 @@ export function createSwapRouter(deps: {
         outputMint: outputToken.mint,
         amountRaw: swapAmountRaw.toString(),
         slippageBps: parsed.data.slippageBps,
+        fresh: true,
+        priority: 'swap',
       });
 
       if (quote.status === 'no_route') {
@@ -92,19 +105,18 @@ export function createSwapRouter(deps: {
         return;
       }
 
-      if (
-        parsed.data.expectedMinOutRaw &&
-        BigInt(quote.outAmountRaw) < BigInt(parsed.data.expectedMinOutRaw)
-      ) {
+      // Strictly enforce the user's reviewed minimum received floor against fresh minOutRaw.
+      if (BigInt(quote.minOutRaw) < BigInt(parsed.data.expectedMinOutRaw)) {
         res.status(409).json({
           error:
-            'Fresh Jupiter quote dropped below your reviewed minimum output. Quote refreshed — review before confirming.',
+            'Fresh Jupiter minimum received dropped below your reviewed floor. Quote refreshed — review before confirming.',
           code: 'QUOTE_MOVED_WORSE',
           quote: {
             expectedOutRaw: quote.outAmountRaw,
             expectedOutUi: rawToUi(quote.outAmountRaw, outputToken.decimals),
             minOutRaw: quote.minOutRaw,
             minOutUi: rawToUi(quote.minOutRaw, outputToken.decimals),
+            routeLabels: quote.routeLabels,
           },
         });
         return;
@@ -129,10 +141,30 @@ export function createSwapRouter(deps: {
         return;
       }
 
+      let txMessageHash: string | null = null;
+      try {
+        txMessageHash = computeTransactionMessageHash(txBuild.swapTransactionBase64);
+        deps.store.saveSwapIntent({
+          tx_message_hash: txMessageHash,
+          wallet_pubkey: walletPubkey,
+          input_mint: inputMint,
+          output_mint: outputToken.mint,
+          in_amount_raw: quote.inAmountRaw,
+          min_out_raw: quote.minOutRaw,
+          last_valid_block_height: txBuild.lastValidBlockHeight,
+          created_at: new Date().toISOString(),
+        });
+      } catch {
+        // Non-deserializable mock bytes in unit tests skip hash persistence cleanly
+        txMessageHash = null;
+      }
+
       res.json({
         swapTransactionBase64: txBuild.swapTransactionBase64,
+        txMessageHash,
         lastValidBlockHeight: txBuild.lastValidBlockHeight,
         prioritizationFeeLamports: txBuild.prioritizationFeeLamports,
+        maxPriorityFeeLamports: txBuild.maxPriorityFeeLamports,
         simulation: {
           ok: true,
           unitsConsumed: sim.unitsConsumed,
@@ -179,6 +211,22 @@ export function createSwapRouter(deps: {
     }
 
     const outputToken = resolveOutputToken(parsed.data.outputMint);
+    const intent = parsed.data.txMessageHash
+      ? deps.store.getSwapIntent(parsed.data.txMessageHash)
+      : undefined;
+
+    if (
+      intent &&
+      (intent.wallet_pubkey !== walletPubkey ||
+        intent.input_mint !== inputMint ||
+        intent.output_mint !== outputToken.mint)
+    ) {
+      res.status(400).json({
+        error: 'Swap intent does not match wallet or mints',
+        code: 'INTENT_MISMATCH',
+      });
+      return;
+    }
 
     try {
       const receipt = await deps.solana.verifySwapReceipt({
@@ -186,6 +234,10 @@ export function createSwapRouter(deps: {
         walletPubkey,
         inputMint,
         outputMint: outputToken.mint,
+        lastValidBlockHeight:
+          parsed.data.lastValidBlockHeight ?? intent?.last_valid_block_height ?? null,
+        expectedMessageHash: parsed.data.txMessageHash ?? null,
+        expectedMinOutRaw: intent?.min_out_raw ?? null,
       });
 
       res.json({

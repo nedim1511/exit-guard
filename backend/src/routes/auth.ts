@@ -154,7 +154,14 @@ export function createAuthRouter(store: ExitGuardStore) {
     }
 
     const nowIso = new Date().toISOString();
-    store.consumeAuthNonce(nonce, nowIso);
+    const claimed = store.claimAuthNonce(nonce, walletPubkey, nowIso);
+    if (!claimed) {
+      res.status(401).json({
+        error: 'Verification nonce already used or expired',
+        code: 'NONCE_USED',
+      });
+      return;
+    }
 
     const sessionToken = crypto.randomBytes(24).toString('hex');
     const session = store.createDeviceSession({

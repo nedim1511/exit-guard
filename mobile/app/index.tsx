@@ -4,7 +4,7 @@ import {
 } from '@solana-mobile/seeker-connect-react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -19,17 +19,31 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { CoinGeckoAttribution } from '@/components/coingecko-attribution';
 import { useExitGuard } from '@/components/exitguard-provider';
 import { useSeekerWallet } from '@/components/seeker-wallet-provider';
-import { AppConfig, SAMPLE_DEEP_LINK_MINT } from '@/constants/app-config';
+import {
+  AppConfig,
+  SAMPLE_DEEP_LINK_MINT,
+  SAMPLE_DEMO_WALLET,
+} from '@/constants/app-config';
 import { fetchDemoScan, fetchHealth, fetchWalletScan } from '@/lib/api';
 import {
   describeExitGap,
+  formatExactRawTokenAmount,
   formatShortAddress,
   formatTokenAmount,
   formatUsd,
 } from '@/lib/format';
 import type { HoldingQuoteStatus, ScannedHolding } from '@/lib/types';
 
-function StatusBadge({ status, exitGapPct }: { status: HoldingQuoteStatus; exitGapPct: number | null }) {
+const ALLOW_URL_SWITCH =
+  __DEV__ || process.env.EXPO_PUBLIC_ALLOW_URL_SWITCH === 'true';
+
+function StatusBadge({
+  status,
+  exitGapPct,
+}: {
+  status: HoldingQuoteStatus;
+  exitGapPct: number | null;
+}) {
   if (status === 'executable') {
     const severe = (exitGapPct ?? 0) >= 15;
     const moderate = (exitGapPct ?? 0) >= 5;
@@ -62,6 +76,8 @@ function StatusBadge({ status, exitGapPct }: { status: HoldingQuoteStatus; exitG
 
   const labels: Record<Exclude<HoldingQuoteStatus, 'executable'>, string> = {
     no_route: 'No route',
+    no_balance: 'No balance',
+    already_in_output: 'Selected output',
     missing_reference_price: 'Missing ref price',
     provider_unavailable: 'Provider unavailable',
     quote_expired: 'Quote expired',
@@ -88,16 +104,23 @@ export default function HomeScreen() {
     isSessionVerified,
     isSigningSession,
     signSession,
+    clearSession,
     pushStatusMessage,
     pushToken,
     triggerLocalTestAlert,
     triggerRemoteTestAlert,
   } = useExitGuard();
 
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [showServerConfig, setShowServerConfig] = useState(false);
   const [draftApiUrl, setDraftApiUrl] = useState(apiBaseUrl);
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 5000);
+    return () => clearInterval(id);
+  }, []);
 
   const healthQuery = useQuery({
     queryKey: ['health', apiBaseUrl],
@@ -109,7 +132,7 @@ export default function HomeScreen() {
     queryKey: [
       'scan',
       apiBaseUrl,
-      demoMode ? 'demo' : account?.address ?? 'none',
+      demoMode ? 'demo' : (account?.address ?? 'none'),
       outputMint,
     ],
     queryFn: async () => {
@@ -136,6 +159,11 @@ export default function HomeScreen() {
     }
   };
 
+  const handleDisconnect = async () => {
+    await clearSession();
+    await disconnect();
+  };
+
   const handleSignSession = async () => {
     setActionErr(null);
     setActionMsg(null);
@@ -156,9 +184,22 @@ export default function HomeScreen() {
     setActionErr(null);
     setActionMsg(null);
     const firstHolding = scanQuery.data?.holdings?.[0];
+    const useDemoTarget = Boolean(
+      scanQuery.data?.isDemo || !account || (scanQuery.data?.holdings?.length ?? 0) === 0
+    );
     const targetMint = firstHolding?.mint || SAMPLE_DEEP_LINK_MINT;
+    const targetWallet = useDemoTarget
+      ? scanQuery.data?.isDemo
+        ? scanQuery.data.walletPubkey
+        : SAMPLE_DEMO_WALLET
+      : account?.address;
     try {
-      await triggerLocalTestAlert(targetMint, firstHolding?.symbol);
+      await triggerLocalTestAlert({
+        mint: targetMint,
+        symbol: firstHolding?.symbol,
+        isDemo: useDemoTarget,
+        wallet: targetWallet,
+      });
       setActionMsg(
         'Local Test Alert scheduled! Tap the system notification to test deep-link launch.'
       );
@@ -212,6 +253,7 @@ export default function HomeScreen() {
           <Pressable
             style={styles.serverPill}
             onPress={() => {
+              if (!ALLOW_URL_SWITCH) return;
               setDraftApiUrl(apiBaseUrl);
               setShowServerConfig((v) => !v);
             }}
@@ -228,9 +270,9 @@ export default function HomeScreen() {
           </Pressable>
         </View>
 
-        {showServerConfig ? (
+        {ALLOW_URL_SWITCH && showServerConfig ? (
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Backend API Endpoint</Text>
+            <Text style={styles.cardTitle}>Backend API Endpoint (Dev Only)</Text>
             <TextInput
               value={draftApiUrl}
               onChangeText={setDraftApiUrl}
@@ -287,6 +329,7 @@ export default function HomeScreen() {
                     style={[styles.primaryBtn, styles.flexBtn]}
                     onPress={handleSignSession}
                     disabled={isSigningSession}
+                    testID="sign-session-button"
                   >
                     {isSigningSession ? (
                       <ActivityIndicator color="#05130D" size="small" />
@@ -300,6 +343,7 @@ export default function HomeScreen() {
                   <Pressable
                     style={[styles.secondaryBtn, styles.flexBtn]}
                     onPress={() => setDemoMode(!demoMode)}
+                    testID="toggle-demo-mode"
                   >
                     <Text style={styles.secondaryBtnText}>
                       {demoMode ? 'View My Wallet' : 'Preview Demo Wallet'}
@@ -309,7 +353,8 @@ export default function HomeScreen() {
 
                 <Pressable
                   style={styles.outlineBtn}
-                  onPress={() => void disconnect()}
+                  onPress={() => void handleDisconnect()}
+                  testID="disconnect-button"
                 >
                   <Text style={styles.outlineBtnText}>Disconnect</Text>
                 </Pressable>
@@ -329,6 +374,7 @@ export default function HomeScreen() {
                   setDemoMode(true);
                   void scanQuery.refetch();
                 }}
+                testID="demo-wallet-preview-button"
               >
                 <Text style={styles.secondaryBtnText}>
                   1-Tap Demo Wallet Preview (Read-Only)
@@ -346,6 +392,7 @@ export default function HomeScreen() {
             <Pressable
               style={[styles.secondaryBtn, styles.flexBtn]}
               onPress={() => void handleLocalAlert()}
+              testID="send-local-alert-button"
             >
               <Text style={styles.secondaryBtnText}>Send Test Alert (Local)</Text>
             </Pressable>
@@ -353,9 +400,10 @@ export default function HomeScreen() {
               style={[
                 styles.outlineBtn,
                 styles.flexBtn,
-                !pushToken && styles.disabledBtn,
+                (!pushToken || !isSessionVerified) && styles.disabledBtn,
               ]}
               onPress={() => void handleRemoteAlert()}
+              testID="send-remote-alert-button"
             >
               <Text style={styles.outlineBtnText}>Send Remote Push</Text>
             </Pressable>
@@ -449,7 +497,17 @@ export default function HomeScreen() {
           </View>
         ) : (
           holdings.map((item: ScannedHolding) => {
-            const gapDesc = describeExitGap(item.exitGapPct);
+            const isExpired =
+              item.status === 'executable' &&
+              Boolean(item.quoteExpiresAt) &&
+              nowMs >= new Date(item.quoteExpiresAt!).getTime();
+            const effectiveStatus: HoldingQuoteStatus = isExpired
+              ? 'quote_expired'
+              : item.status;
+            const gapDesc = isExpired
+              ? 'Quote expired — pull down to refresh'
+              : describeExitGap(item.exitGapPct);
+
             return (
               <Pressable
                 key={item.mint}
@@ -472,19 +530,22 @@ export default function HomeScreen() {
                       {formatTokenAmount(item.spendableUi)}
                     </Text>
                   </View>
-                  <StatusBadge status={item.status} exitGapPct={item.exitGapPct} />
+                  <StatusBadge
+                    status={effectiveStatus}
+                    exitGapPct={item.exitGapPct}
+                  />
                 </View>
 
                 <View style={styles.metricsGrid}>
                   <View style={styles.metricCol}>
-                    <Text style={styles.metricLabel}>CoinGecko Ref Value</Text>
+                    <Text style={styles.metricLabel}>1. CoinGecko Ref</Text>
                     <Text style={styles.metricValue}>
                       {formatUsd(item.referenceValueUsd)}
                     </Text>
                   </View>
                   <View style={styles.metricCol}>
                     <Text style={styles.metricLabel}>
-                      Full-Position {item.outputSymbol} Quote
+                      2. Full {item.outputSymbol} Quote
                     </Text>
                     <Text style={styles.metricValue}>
                       {item.executableOutUi !== null
@@ -492,6 +553,17 @@ export default function HomeScreen() {
                         : '—'}
                     </Text>
                   </View>
+                </View>
+
+                <View style={styles.minRow}>
+                  <Text style={styles.metricLabel}>
+                    3. Min {item.outputSymbol} Received
+                  </Text>
+                  <Text style={styles.minVal}>
+                    {item.minOutRaw
+                      ? formatExactRawTokenAmount(item.minOutRaw, 6, item.outputSymbol)
+                      : '—'}
+                  </Text>
                 </View>
 
                 {gapDesc ? (
@@ -502,8 +574,10 @@ export default function HomeScreen() {
 
                 {item.pinnedPool ? (
                   <Text style={styles.poolLine}>
-                    Pinned pool: {item.pinnedPool.poolName || formatShortAddress(item.pinnedPool.poolAddress)} · Reserve{' '}
-                    {formatUsd(item.pinnedPool.currentReserveUsd)}
+                    Pinned pool:{' '}
+                    {item.pinnedPool.poolName ||
+                      formatShortAddress(item.pinnedPool.poolAddress)}{' '}
+                    · Reserve {formatUsd(item.pinnedPool.currentReserveUsd)}
                   </Text>
                 ) : null}
               </Pressable>
@@ -518,15 +592,8 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: '#070C17',
-  },
-  scrollContent: {
-    padding: 16,
-    gap: 14,
-    paddingBottom: 36,
-  },
+  safeArea: { flex: 1, backgroundColor: '#070C17' },
+  scrollContent: { padding: 16, gap: 14, paddingBottom: 36 },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -538,11 +605,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: -0.5,
   },
-  brandSubtitle: {
-    color: '#94A3B8',
-    fontSize: 13,
-    marginTop: 2,
-  },
+  brandSubtitle: { color: '#94A3B8', fontSize: 13, marginTop: 2 },
   serverPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -554,18 +617,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     borderRadius: 999,
   },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
+  statusDot: { width: 8, height: 8, borderRadius: 4 },
   dotGreen: { backgroundColor: '#34D399' },
   dotAmber: { backgroundColor: '#F59E0B' },
-  serverPillText: {
-    color: '#CBD5E1',
-    fontSize: 12,
-    fontWeight: '600',
-  },
+  serverPillText: { color: '#CBD5E1', fontSize: 12, fontWeight: '600' },
   card: {
     backgroundColor: '#0E1729',
     borderRadius: 14,
@@ -574,16 +629,8 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 10,
   },
-  cardTitle: {
-    color: '#F1F5F9',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  helperText: {
-    color: '#94A3B8',
-    fontSize: 12,
-    lineHeight: 17,
-  },
+  cardTitle: { color: '#F1F5F9', fontSize: 15, fontWeight: '700' },
+  helperText: { color: '#94A3B8', fontSize: 12, lineHeight: 17 },
   input: {
     backgroundColor: '#070C17',
     color: '#F8FAFC',
@@ -594,30 +641,16 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     fontSize: 13,
   },
-  presetRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
+  presetRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   presetChip: {
     paddingVertical: 6,
     paddingHorizontal: 10,
     borderRadius: 8,
     backgroundColor: '#16233B',
   },
-  presetChipText: {
-    color: '#CBD5E1',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  saveChip: {
-    backgroundColor: '#34D399',
-  },
-  saveChipText: {
-    color: '#04140D',
-    fontSize: 12,
-    fontWeight: '700',
-  },
+  presetChipText: { color: '#CBD5E1', fontSize: 12, fontWeight: '600' },
+  saveChip: { backgroundColor: '#34D399' },
+  saveChipText: { color: '#04140D', fontSize: 12, fontWeight: '700' },
   rowBetween: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -630,26 +663,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
-  sessionTagText: {
-    color: '#34D399',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  walletSection: {
-    gap: 10,
-  },
-  monoAddr: {
-    color: '#CBD5E1',
-    fontSize: 12,
-    fontFamily: 'monospace',
-  },
-  buttonRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  flexBtn: {
-    flex: 1,
-  },
+  sessionTagText: { color: '#34D399', fontSize: 11, fontWeight: '700' },
+  walletSection: { gap: 10 },
+  monoAddr: { color: '#CBD5E1', fontSize: 12, fontFamily: 'monospace' },
+  buttonRow: { flexDirection: 'row', gap: 10 },
+  flexBtn: { flex: 1 },
   primaryBtn: {
     backgroundColor: '#34D399',
     borderRadius: 10,
@@ -658,11 +676,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  primaryBtnText: {
-    color: '#04140D',
-    fontSize: 13,
-    fontWeight: '800',
-  },
+  primaryBtnText: { color: '#04140D', fontSize: 13, fontWeight: '800' },
   secondaryBtn: {
     backgroundColor: '#172542',
     borderWidth: 1,
@@ -673,11 +687,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  secondaryBtnText: {
-    color: '#E2E8F0',
-    fontSize: 13,
-    fontWeight: '700',
-  },
+  secondaryBtnText: { color: '#E2E8F0', fontSize: 13, fontWeight: '700' },
   outlineBtn: {
     borderWidth: 1,
     borderColor: '#2E3F5E',
@@ -687,14 +697,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  outlineBtnText: {
-    color: '#CBD5E1',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  disabledBtn: {
-    opacity: 0.5,
-  },
+  outlineBtnText: { color: '#CBD5E1', fontSize: 13, fontWeight: '600' },
+  disabledBtn: { opacity: 0.5 },
   infoBanner: {
     backgroundColor: '#0F2A22',
     borderColor: '#1E5A46',
@@ -702,11 +706,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     padding: 12,
   },
-  infoBannerText: {
-    color: '#6EE7B7',
-    fontSize: 13,
-    lineHeight: 18,
-  },
+  infoBannerText: { color: '#6EE7B7', fontSize: 13, lineHeight: 18 },
   errorBanner: {
     backgroundColor: '#2B1218',
     borderColor: '#692533',
@@ -715,19 +715,9 @@ const styles = StyleSheet.create({
     padding: 12,
     gap: 8,
   },
-  errorBannerText: {
-    color: '#FDA4AF',
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  retryLink: {
-    alignSelf: 'flex-start',
-  },
-  retryLinkText: {
-    color: '#FDE68A',
-    fontWeight: '700',
-    fontSize: 13,
-  },
+  errorBannerText: { color: '#FDA4AF', fontSize: 13, lineHeight: 18 },
+  retryLink: { alignSelf: 'flex-start' },
+  retryLinkText: { color: '#FDE68A', fontWeight: '700', fontSize: 13 },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -735,16 +725,8 @@ const styles = StyleSheet.create({
     gap: 10,
     marginTop: 4,
   },
-  sectionTitle: {
-    color: '#F8FAFC',
-    fontSize: 17,
-    fontWeight: '800',
-  },
-  sectionMeta: {
-    color: '#94A3B8',
-    fontSize: 12,
-    marginTop: 2,
-  },
+  sectionTitle: { color: '#F8FAFC', fontSize: 17, fontWeight: '800' },
+  sectionMeta: { color: '#94A3B8', fontSize: 12, marginTop: 2 },
   outputToggle: {
     flexDirection: 'row',
     backgroundColor: '#0E1729',
@@ -753,22 +735,10 @@ const styles = StyleSheet.create({
     borderColor: '#1D2B44',
     padding: 3,
   },
-  togglePill: {
-    paddingVertical: 6,
-    paddingHorizontal: 11,
-    borderRadius: 7,
-  },
-  togglePillActive: {
-    backgroundColor: '#34D399',
-  },
-  togglePillText: {
-    color: '#94A3B8',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  togglePillTextActive: {
-    color: '#04140D',
-  },
+  togglePill: { paddingVertical: 6, paddingHorizontal: 11, borderRadius: 7 },
+  togglePillActive: { backgroundColor: '#34D399' },
+  togglePillText: { color: '#94A3B8', fontSize: 12, fontWeight: '700' },
+  togglePillTextActive: { color: '#04140D' },
   loadingCard: {
     backgroundColor: '#0E1729',
     borderRadius: 14,
@@ -784,26 +754,10 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 10,
   },
-  tokenHeader: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 8,
-  },
-  tokenSymbol: {
-    color: '#F8FAFC',
-    fontSize: 18,
-    fontWeight: '800',
-  },
-  tokenBalance: {
-    color: '#94A3B8',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  badge: {
-    borderRadius: 999,
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-  },
+  tokenHeader: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+  tokenSymbol: { color: '#F8FAFC', fontSize: 18, fontWeight: '800' },
+  tokenBalance: { color: '#94A3B8', fontSize: 13, fontWeight: '600' },
+  badge: { borderRadius: 999, paddingVertical: 4, paddingHorizontal: 10 },
   badgeDanger: { backgroundColor: '#3B141D' },
   badgeWarn: { backgroundColor: '#3B2A12' },
   badgeGood: { backgroundColor: '#113528' },
@@ -813,10 +767,7 @@ const styles = StyleSheet.create({
   badgeTextWarn: { color: '#FBBF24' },
   badgeTextGood: { color: '#34D399' },
   badgeTextNeutral: { color: '#CBD5E1', fontSize: 12, fontWeight: '700' },
-  metricsGrid: {
-    flexDirection: 'row',
-    gap: 12,
-  },
+  metricsGrid: { flexDirection: 'row', gap: 12 },
   metricCol: {
     flex: 1,
     backgroundColor: '#08101F',
@@ -824,27 +775,19 @@ const styles = StyleSheet.create({
     padding: 10,
     gap: 3,
   },
-  metricLabel: {
-    color: '#7D90B2',
-    fontSize: 11,
-    fontWeight: '600',
+  minRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#08101F',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
   },
-  metricValue: {
-    color: '#F1F5F9',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  gapStatement: {
-    color: '#FCD34D',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  statusReason: {
-    color: '#94A3B8',
-    fontSize: 12,
-  },
-  poolLine: {
-    color: '#64748B',
-    fontSize: 11,
-  },
+  minVal: { color: '#E2E8F0', fontSize: 13, fontWeight: '700' },
+  metricLabel: { color: '#7D90B2', fontSize: 11, fontWeight: '600' },
+  metricValue: { color: '#F1F5F9', fontSize: 15, fontWeight: '700' },
+  gapStatement: { color: '#FCD34D', fontSize: 12, fontWeight: '600' },
+  statusReason: { color: '#94A3B8', fontSize: 12 },
+  poolLine: { color: '#64748B', fontSize: 11 },
 });

@@ -16,6 +16,7 @@ export interface SeekerWalletAccount {
 
 export interface SeekerWalletContextValue {
   account?: SeekerWalletAccount;
+  isRestoring: boolean;
   chain: string;
   connect: () => Promise<SeekerWalletAccount>;
   disconnect: () => Promise<void>;
@@ -43,7 +44,7 @@ export function SeekerWalletProvider({
   const chain = cluster.id;
   const queryClient = useQueryClient();
   const queryKey = useMemo(() => ['seeker-authorization', chain], [chain]);
-  const { data: authorization } = useQuery({
+  const { data: authorization, isLoading: isRestoring } = useQuery({
     queryKey,
     queryFn: async () => {
       await SeekerConnect.configure({ chain, identity });
@@ -72,6 +73,7 @@ export function SeekerWalletProvider({
 
     return {
       account,
+      isRestoring,
       chain,
       identity,
       async connect() {
@@ -96,7 +98,7 @@ export function SeekerWalletProvider({
         return signed;
       },
     };
-  }, [authorization, chain, identity, queryClient, queryKey]);
+  }, [authorization, chain, identity, isRestoring, queryClient, queryKey]);
 
   return (
     <SeekerWalletContext.Provider value={value}>

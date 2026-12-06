@@ -10,7 +10,11 @@ import React, {
   useState,
 } from 'react';
 import { useSeekerWallet } from '@/components/seeker-wallet-provider';
-import { DEFAULT_API_BASE_URL, SAMPLE_DEEP_LINK_MINT } from '@/constants/app-config';
+import {
+  DEFAULT_API_BASE_URL,
+  SAMPLE_DEEP_LINK_MINT,
+  SAMPLE_DEMO_WALLET,
+} from '@/constants/app-config';
 import {
   requestAuthChallenge,
   sendRemoteTestPush,
@@ -27,6 +31,7 @@ const STORAGE_API_URL = 'exitguard.apiBaseUrl';
 const STORAGE_SESSION = 'exitguard.session';
 
 interface StoredSession {
+  apiBaseUrl: string;
   walletPubkey: string;
   sessionToken: string;
   verifiedAt: string;
@@ -50,7 +55,12 @@ export interface ExitGuardContextValue {
   pushToken: string | null;
   pushStatusMessage: string;
   refreshPushSetup: () => Promise<void>;
-  triggerLocalTestAlert: (mint?: string, symbol?: string) => Promise<string>;
+  triggerLocalTestAlert: (opts?: {
+    mint?: string;
+    symbol?: string;
+    isDemo?: boolean;
+    wallet?: string;
+  }) => Promise<string>;
   triggerRemoteTestAlert: (mint?: string) => Promise<{
     sent: boolean;
     provider: string;
@@ -68,7 +78,7 @@ export function useExitGuard() {
 }
 
 export function ExitGuardProvider({ children }: PropsWithChildren) {
-  const { account, signMessages } = useSeekerWallet();
+  const { account, isRestoring, signMessages } = useSeekerWallet();
 
   const [apiBaseUrl, setApiBaseUrlState] = useState(DEFAULT_API_BASE_URL);
   const [outputMint, setOutputMint] = useState<OutputMintSymbol>('USDC');
@@ -83,30 +93,46 @@ export function ExitGuardProvider({ children }: PropsWithChildren) {
     'Notification channel ready; tap Test Alert or Enable Alerts.'
   );
 
+  // 1. Hydrate local storage independently so a blocked permission dialog never stalls hydration.
   useEffect(() => {
     let active = true;
     void (async () => {
       try {
-        const [savedUrl, savedSessionRaw, pushRes] = await Promise.all([
+        const [savedUrl, savedSessionRaw] = await Promise.all([
           AsyncStorage.getItem(STORAGE_API_URL),
           AsyncStorage.getItem(STORAGE_SESSION),
-          initializeNotificationsAndPushToken(),
         ]);
         if (!active) return;
-        if (savedUrl) {
+        if (savedUrl && (__DEV__ || process.env.EXPO_PUBLIC_ALLOW_URL_SWITCH === 'true')) {
           setApiBaseUrlState(savedUrl);
         }
         if (savedSessionRaw) {
           const parsed = JSON.parse(savedSessionRaw) as StoredSession;
-          if (parsed?.sessionToken && parsed?.walletPubkey) {
+          if (parsed?.sessionToken && parsed?.walletPubkey && parsed?.apiBaseUrl) {
             setSession(parsed);
           }
         }
+      } catch {
+        // Ignore storage hydration errors
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // 2. Initialize notification channel + optional FCM push token separately.
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const pushRes = await initializeNotificationsAndPushToken();
+        if (!active) return;
         setNotificationPermission(pushRes.permission);
         setPushToken(pushRes.pushToken);
         setPushStatusMessage(pushRes.statusMessage);
       } catch {
-        // Ignore hydration errors
+        // Non-fatal
       }
     })();
     return () => {
@@ -126,23 +152,37 @@ export function ExitGuardProvider({ children }: PropsWithChildren) {
     await AsyncStorage.removeItem(STORAGE_SESSION).catch(() => {});
   }, []);
 
-  // Derived active session so changing wallets never requires synchronous setState in an effect
+  // Bind session strictly to BOTH (apiBaseUrl, walletPubkey).
   const activeSession =
-    account && session && session.walletPubkey === account.address
+    account &&
+    session &&
+    session.walletPubkey === account.address &&
+    session.apiBaseUrl === apiBaseUrl
       ? session
       : null;
 
+  // Only prune persisted session once SeekerConnect.restore() has settled and wallet/origin mismatches.
   useEffect(() => {
-    if (session && (!account || session.walletPubkey !== account.address)) {
+    if (isRestoring || !session) return;
+    const mismatchWallet = account && session.walletPubkey !== account.address;
+    const mismatchOrigin = session.apiBaseUrl !== apiBaseUrl;
+    if (mismatchWallet || mismatchOrigin) {
       void AsyncStorage.removeItem(STORAGE_SESSION).catch(() => {});
     }
-  }, [account, session]);
+  }, [account, apiBaseUrl, isRestoring, session]);
 
-  const setApiBaseUrl = useCallback(async (next: string) => {
-    const cleaned = next.trim().replace(/\/+$/, '');
-    setApiBaseUrlState(cleaned);
-    await AsyncStorage.setItem(STORAGE_API_URL, cleaned).catch(() => {});
-  }, []);
+  const setApiBaseUrl = useCallback(
+    async (next: string) => {
+      const cleaned = next.trim().replace(/\/+$/, '');
+      setApiBaseUrlState(cleaned);
+      setSession(null);
+      await Promise.all([
+        AsyncStorage.setItem(STORAGE_API_URL, cleaned).catch(() => {}),
+        AsyncStorage.removeItem(STORAGE_SESSION).catch(() => {}),
+      ]);
+    },
+    []
+  );
 
   const signSession = useCallback(async () => {
     if (!account) {
@@ -163,6 +203,7 @@ export function ExitGuardProvider({ children }: PropsWithChildren) {
       });
 
       const nextSession: StoredSession = {
+        apiBaseUrl,
         walletPubkey: verified.walletPubkey,
         sessionToken: verified.sessionToken,
         verifiedAt: verified.verifiedAt,
@@ -176,13 +217,26 @@ export function ExitGuardProvider({ children }: PropsWithChildren) {
   }, [account, apiBaseUrl, pushToken, signMessages]);
 
   const triggerLocalTestAlert = useCallback(
-    async (mint?: string, symbol?: string) => {
-      const targetMint = mint || SAMPLE_DEEP_LINK_MINT;
-      const id = await scheduleLocalTestAlert({ mint: targetMint, symbol });
+    async (opts?: {
+      mint?: string;
+      symbol?: string;
+      isDemo?: boolean;
+      wallet?: string;
+    }) => {
+      const targetMint = opts?.mint || SAMPLE_DEEP_LINK_MINT;
+      const useDemo = opts?.isDemo ?? (demoMode || !account);
+      const targetWallet =
+        opts?.wallet || (useDemo ? SAMPLE_DEMO_WALLET : account?.address);
+      const id = await scheduleLocalTestAlert({
+        mint: targetMint,
+        symbol: opts?.symbol,
+        isDemo: useDemo,
+        wallet: targetWallet,
+      });
       await refreshPushSetup();
       return id;
     },
-    [refreshPushSetup]
+    [account, demoMode, refreshPushSetup]
   );
 
   const triggerRemoteTestAlert = useCallback(
@@ -191,11 +245,10 @@ export function ExitGuardProvider({ children }: PropsWithChildren) {
       return sendRemoteTestPush(apiBaseUrl, {
         walletPubkey: account?.address,
         mint: targetMint,
-        pushToken: pushToken ?? undefined,
         sessionToken: activeSession?.sessionToken ?? null,
       });
     },
-    [account?.address, activeSession?.sessionToken, apiBaseUrl, pushToken]
+    [account?.address, activeSession?.sessionToken, apiBaseUrl]
   );
 
   const isSessionVerified = Boolean(activeSession);

@@ -140,7 +140,7 @@ export function buildSwapTx(
     inputMint: string;
     outputMint: OutputMintSymbol;
     amountRaw?: string;
-    expectedMinOutRaw?: string;
+    expectedMinOutRaw: string;
     slippageBps?: number;
   }
 ): Promise<SwapBuildResponse> {
@@ -157,6 +157,8 @@ export function verifySwapReceipt(
     walletPubkey: string;
     inputMint: string;
     outputMint: OutputMintSymbol;
+    lastValidBlockHeight?: number | null;
+    txMessageHash?: string | null;
   }
 ): Promise<SwapVerifyResponse> {
   return apiJson(baseUrl, '/api/swap/verify', {
@@ -216,7 +218,6 @@ export function sendRemoteTestPush(
   payload: {
     walletPubkey?: string;
     mint?: string;
-    pushToken?: string;
     sessionToken?: string | null;
   }
 ): Promise<{
@@ -235,7 +236,6 @@ export function sendRemoteTestPush(
     body: JSON.stringify({
       walletPubkey: payload.walletPubkey,
       mint: payload.mint,
-      pushToken: payload.pushToken,
       sessionToken: payload.sessionToken ?? undefined,
     }),
   });

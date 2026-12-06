@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useState } from 'react';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -13,8 +13,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useExitGuard } from '@/components/exitguard-provider';
 import { verifySwapReceipt } from '@/lib/api';
-import { formatShortAddress, formatTokenAmount } from '@/lib/format';
+import {
+  formatExactRawTokenAmount,
+  formatShortAddress,
+  formatTokenAmount,
+} from '@/lib/format';
 import type { OutputMintSymbol } from '@/lib/types';
+
+const MAX_POLL_DURATION_MS = 75_000;
 
 export default function ReceiptScreen() {
   const params = useLocalSearchParams<{
@@ -24,6 +30,8 @@ export default function ReceiptScreen() {
     inputSymbol?: string;
     outputMint?: string;
     expectedOutUi?: string;
+    lastValidBlockHeight?: string;
+    txMessageHash?: string;
   }>();
   const router = useRouter();
   const { apiBaseUrl } = useExitGuard();
@@ -39,12 +47,27 @@ export default function ReceiptScreen() {
     : params.inputMint || '';
   const outputMint: OutputMintSymbol =
     String(params.outputMint || 'USDC').toUpperCase() === 'SKR' ? 'SKR' : 'USDC';
+  const lastValidBlockHeight = params.lastValidBlockHeight
+    ? Number(params.lastValidBlockHeight)
+    : null;
+  const txMessageHash = Array.isArray(params.txMessageHash)
+    ? params.txMessageHash[0]
+    : params.txMessageHash || null;
 
   const [pollStartedAt, setPollStartedAt] = useState(() => Date.now());
-  const [pollTimedOut, setPollTimedOut] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const pollTimedOut = nowMs - pollStartedAt >= MAX_POLL_DURATION_MS;
 
   const verifyQuery = useQuery({
-    queryKey: ['verify-receipt', apiBaseUrl, signature],
+    queryKey: [
+      'verify-receipt',
+      apiBaseUrl,
+      signature,
+      walletPubkey,
+      inputMint,
+      outputMint,
+    ],
     enabled: Boolean(signature && walletPubkey && inputMint),
     queryFn: () =>
       verifySwapReceipt(apiBaseUrl, {
@@ -52,23 +75,40 @@ export default function ReceiptScreen() {
         walletPubkey,
         inputMint,
         outputMint,
+        lastValidBlockHeight:
+          lastValidBlockHeight && Number.isFinite(lastValidBlockHeight)
+            ? lastValidBlockHeight
+            : null,
+        txMessageHash,
       }),
     refetchInterval: (query) => {
       const status = query.state.data?.status;
-      if (status === 'confirmed' || status === 'failed') return false;
-      if (Date.now() - pollStartedAt >= 75_000) {
-        setPollTimedOut(true);
-        return false;
-      }
+      if (status && status !== 'pending') return false;
+      if (Date.now() - pollStartedAt >= MAX_POLL_DURATION_MS) return false;
       return 2500;
     },
   });
 
   const data = verifyQuery.data;
+
+  useEffect(() => {
+    if (data?.status && data.status !== 'pending') return;
+    const id = setInterval(() => setNowMs(Date.now()), 2500);
+    return () => clearInterval(id);
+  }, [data?.status]);
+
   const timedOutPending = data?.status === 'pending' && pollTimedOut;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['bottom']}>
+      <Stack.Screen
+        options={{
+          title:
+            data?.status === 'confirmed'
+              ? 'Verified Exit Receipt'
+              : 'Exit Receipt',
+        }}
+      />
       <ScrollView contentContainerStyle={styles.content}>
         {verifyQuery.isLoading || data?.status === 'pending' ? (
           <View style={styles.card}>
@@ -90,8 +130,9 @@ export default function ReceiptScreen() {
                 <Pressable
                   style={styles.secondaryBtn}
                   onPress={() => {
-                    setPollTimedOut(false);
-                    setPollStartedAt(Date.now());
+                    const t = Date.now();
+                    setPollStartedAt(t);
+                    setNowMs(t);
                     void verifyQuery.refetch();
                   }}
                 >
@@ -107,6 +148,34 @@ export default function ReceiptScreen() {
                 </Pressable>
               </>
             ) : null}
+          </View>
+        ) : data?.status === 'expired' ? (
+          <View style={styles.warnCard}>
+            <Text style={styles.warnTitle}>Transaction Expired Without Landing</Text>
+            <Text style={styles.warnText}>
+              {data.reason ||
+                'Blockhash expired before confirmation. Safe to return and request a fresh quote.'}
+            </Text>
+            <Pressable
+              style={styles.secondaryBtn}
+              onPress={() => void Linking.openURL(data.explorerUrl)}
+            >
+              <Text style={styles.secondaryBtnText}>Check Signature on Solscan</Text>
+            </Pressable>
+          </View>
+        ) : data?.status === 'unverified' ? (
+          <View style={styles.warnCard}>
+            <Text style={styles.warnTitle}>Receipt Could Not Be Verified</Text>
+            <Text style={styles.warnText}>
+              {data.reason ||
+                'Confirmed transaction did not match expected wallet exit balance deltas.'}
+            </Text>
+            <Pressable
+              style={styles.secondaryBtn}
+              onPress={() => void Linking.openURL(data.explorerUrl)}
+            >
+              <Text style={styles.secondaryBtnText}>Inspect Transaction on Solscan</Text>
+            </Pressable>
           </View>
         ) : data?.status === 'failed' ? (
           <View style={styles.errorCard}>
@@ -124,15 +193,22 @@ export default function ReceiptScreen() {
         ) : data?.status === 'confirmed' ? (
           <View style={styles.card}>
             <View style={styles.verifiedPill}>
-              <Text style={styles.verifiedPillText}>On-Chain Balance Delta Verified ✓</Text>
+              <Text style={styles.verifiedPillText}>
+                On-Chain Balance Delta Verified ✓
+              </Text>
             </View>
             <Text style={styles.creditedLabel}>Actual Credited {data.outputSymbol}</Text>
             <Text style={styles.creditedAmount}>
-              {formatTokenAmount(data.creditedUi, data.outputSymbol)}
+              {formatExactRawTokenAmount(
+                data.creditedRaw,
+                data.outputDecimals ?? 6,
+                data.outputSymbol
+              )}
             </Text>
             {params.expectedOutUi ? (
               <Text style={styles.helperText}>
-                Quoted estimate was {formatTokenAmount(Number(params.expectedOutUi), data.outputSymbol)}.
+                Quoted estimate was{' '}
+                {formatTokenAmount(Number(params.expectedOutUi), data.outputSymbol)}.
               </Text>
             ) : null}
 
@@ -203,7 +279,11 @@ const styles = StyleSheet.create({
     padding: 12,
     gap: 8,
   },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  rowBetween: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
   metaLabel: { color: '#7D90B2', fontSize: 12 },
   metaValue: { color: '#E2E8F0', fontSize: 12, fontWeight: '700' },
   primaryBtn: {
@@ -229,6 +309,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   outlineBtnText: { color: '#FDA4AF', fontSize: 13, fontWeight: '700' },
+  warnCard: {
+    backgroundColor: '#2B1F0C',
+    borderColor: '#664B1C',
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 18,
+    gap: 10,
+    alignItems: 'center',
+  },
+  warnTitle: { color: '#FCD34D', fontSize: 17, fontWeight: '800', textAlign: 'center' },
+  warnText: { color: '#FDE68A', fontSize: 13, textAlign: 'center', lineHeight: 18 },
   errorCard: {
     backgroundColor: '#2B1218',
     borderColor: '#692533',

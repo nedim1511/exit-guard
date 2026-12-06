@@ -23,7 +23,7 @@ export interface CoinGeckoTokenInfo {
 export interface CoinGeckoPoolInfo {
   address: string;
   name: string | null;
-  reserveInUsd: number;
+  reserveInUsd: number | null;
   poolCreatedAt: string | null;
   baseTokenAddress: string | null;
   quoteTokenAddress: string | null;
@@ -34,6 +34,22 @@ export interface CoinGeckoPoolInfo {
 interface CacheEntry<T> {
   value: T;
   expiresAt: number;
+}
+
+const MAX_CACHE_ENTRIES = 1000;
+
+function setBoundedCache<T>(
+  cache: Map<string, CacheEntry<T>>,
+  key: string,
+  entry: CacheEntry<T>
+): void {
+  if (cache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, entry);
 }
 
 function parseNullableNumber(value: unknown): number | null {
@@ -127,7 +143,8 @@ export class CoinGeckoService {
       for (const item of payload.data ?? []) {
         const attrs = (item.attributes ?? {}) as Record<string, unknown>;
         const rels = (item.relationships ?? {}) as Record<string, unknown>;
-        const topPoolsRel = (rels.top_pools as { data?: Array<{ id?: string }> } | undefined)?.data ?? [];
+        const topPoolsRel =
+          (rels.top_pools as { data?: Array<{ id?: string }> } | undefined)?.data ?? [];
         const address = String(attrs.address || stripSolanaPrefix(String(item.id || '')) || '');
         if (!address) continue;
 
@@ -144,7 +161,10 @@ export class CoinGeckoService {
             .filter((p): p is string => Boolean(p)),
         };
 
-        this.tokenCache.set(address, { value: info, expiresAt: now + 30_000 });
+        setBoundedCache(this.tokenCache, address, {
+          value: info,
+          expiresAt: now + 30_000,
+        });
         result.set(address, info);
       }
     }
@@ -165,11 +185,17 @@ export class CoinGeckoService {
 
     const parsed = (payload.data ?? [])
       .map((item) => this.parsePoolRecord(item))
-      .filter((pool): pool is CoinGeckoPoolInfo => pool !== null)
-      .sort((a, b) => b.reserveInUsd - a.reserveInUsd);
+      .filter(
+        (pool): pool is CoinGeckoPoolInfo =>
+          pool !== null && pool.reserveInUsd !== null
+      )
+      .sort((a, b) => (b.reserveInUsd ?? -1) - (a.reserveInUsd ?? -1));
 
     const top = parsed[0] ?? null;
-    this.topPoolCache.set(mint, { value: top, expiresAt: now + 120_000 });
+    setBoundedCache(this.topPoolCache, mint, {
+      value: top,
+      expiresAt: now + 120_000,
+    });
     return top;
   }
 
@@ -210,7 +236,8 @@ export class CoinGeckoService {
     return {
       address,
       name: typeof attrs.name === 'string' ? attrs.name : null,
-      reserveInUsd: parseNullableNumber(attrs.reserve_in_usd) ?? 0,
+      // Preserve null so missing provider data is never mistaken for a $0 reserve drop.
+      reserveInUsd: parseNullableNumber(attrs.reserve_in_usd),
       poolCreatedAt:
         typeof attrs.pool_created_at === 'string' ? attrs.pool_created_at : null,
       baseTokenAddress: stripSolanaPrefix(baseId),

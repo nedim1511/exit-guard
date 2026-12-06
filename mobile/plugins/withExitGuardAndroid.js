@@ -7,7 +7,19 @@ const {
   withGradleProperties,
 } = require('@expo/config-plugins');
 
-const NETWORK_SECURITY_XML = `<?xml version="1.0" encoding="utf-8"?>
+// Strictly HTTPS-only for production release builds.
+const STRICT_HTTPS_SECURITY_XML = `<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
+`;
+
+// Debug-only (or explicit EXITGUARD_ALLOW_LOCAL_HTTP=true) local loopback / emulator exceptions.
+const DEBUG_LOCAL_SECURITY_XML = `<?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
@@ -27,6 +39,8 @@ function withExitGuardNetworkSecurity(config) {
     const app = cfg.modResults.manifest.application?.[0];
     if (app) {
       app.$['android:networkSecurityConfig'] = '@xml/network_security_config';
+      // Prevent Android Auto Backup from copying AsyncStorage session tokens.
+      app.$['android:allowBackup'] = 'false';
     }
     return cfg;
   });
@@ -34,14 +48,25 @@ function withExitGuardNetworkSecurity(config) {
   config = withDangerousMod(config, [
     'android',
     async (cfg) => {
-      const xmlDir = path.join(
+      const allowLocalHttp = process.env.EXITGUARD_ALLOW_LOCAL_HTTP === 'true';
+      const mainXmlDir = path.join(
         cfg.modRequest.platformProjectRoot,
         'app/src/main/res/xml'
       );
-      fs.mkdirSync(xmlDir, { recursive: true });
+      const debugXmlDir = path.join(
+        cfg.modRequest.platformProjectRoot,
+        'app/src/debug/res/xml'
+      );
+      fs.mkdirSync(mainXmlDir, { recursive: true });
+      fs.mkdirSync(debugXmlDir, { recursive: true });
       fs.writeFileSync(
-        path.join(xmlDir, 'network_security_config.xml'),
-        NETWORK_SECURITY_XML,
+        path.join(mainXmlDir, 'network_security_config.xml'),
+        allowLocalHttp ? DEBUG_LOCAL_SECURITY_XML : STRICT_HTTPS_SECURITY_XML,
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(debugXmlDir, 'network_security_config.xml'),
+        DEBUG_LOCAL_SECURITY_XML,
         'utf8'
       );
       return cfg;
@@ -97,6 +122,20 @@ function withExitGuardReleaseSigning(config) {
       /(release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/,
       `$1signingConfig ((findProperty("EXITGUARD_KEYSTORE_PATH") ?: System.getenv("EXITGUARD_KEYSTORE_PATH")) ? signingConfigs.exitguardRelease : signingConfigs.debug)`
     );
+
+    if (!contents.includes('EXITGUARD_ALLOW_DEBUG_SIGNING')) {
+      const guardBlock = `
+gradle.taskGraph.whenReady { taskGraph ->
+    def buildingRelease = taskGraph.allTasks.any { it.name.toLowerCase().contains("release") }
+    def hasReleaseKeystore = (findProperty("EXITGUARD_KEYSTORE_PATH") ?: System.getenv("EXITGUARD_KEYSTORE_PATH")) != null
+    def allowDebugFallback = (findProperty("EXITGUARD_ALLOW_DEBUG_SIGNING") ?: System.getenv("EXITGUARD_ALLOW_DEBUG_SIGNING")) == "true"
+    if (buildingRelease && !hasReleaseKeystore && !allowDebugFallback) {
+        throw new GradleException("EXITGUARD_KEYSTORE_PATH must be set for release builds (or pass EXITGUARD_ALLOW_DEBUG_SIGNING=true for local emulator testing only).")
+    }
+}
+`;
+      contents += guardBlock;
+    }
 
     cfg.modResults.contents = contents;
     return cfg;

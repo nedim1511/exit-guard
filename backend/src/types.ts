@@ -3,6 +3,8 @@ import type { OutputMintSymbol } from './config';
 export type HoldingQuoteStatus =
   | 'executable'
   | 'no_route'
+  | 'no_balance'
+  | 'already_in_output'
   | 'missing_reference_price'
   | 'provider_unavailable'
   | 'quote_expired'

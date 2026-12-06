@@ -56,16 +56,27 @@ export function createApp(overrides: {
   app.use(cors());
   app.use(express.json({ limit: '512kb' }));
 
-  const scanRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 30 });
-  const swapRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 25 });
-  const pushTestRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 10 });
+  const globalApiLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 60 });
+  const scanRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 15 });
+  const holdingRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 30 });
+  const authRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 20 });
+  const swapRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 20 });
+  const pushTestRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 8 });
 
   app.use('/health', createHealthRouter({ store, solana, push }));
-  app.use('/api/auth', createAuthRouter(store));
+
+  // Cover EVERY /api route with baseline IP rate limiting, plus tighter route limits
+  app.use('/api', globalApiLimiter);
+  app.use('/api/auth', authRateLimiter, createAuthRouter(store));
   app.use('/api/wallet', scanRateLimiter);
   app.use('/api/demo', scanRateLimiter);
+  app.use('/api/holding', holdingRateLimiter);
   app.use('/api', createScanRouter({ config, scanner }));
-  app.use('/api/swap', swapRateLimiter, createSwapRouter({ config, solana, jupiter }));
+  app.use(
+    '/api/swap',
+    swapRateLimiter,
+    createSwapRouter({ config, store, solana, jupiter })
+  );
   app.use('/api/push/test', pushTestRateLimiter);
   app.use('/api', createWatchRouter({ config, store, scanner, push }));
 

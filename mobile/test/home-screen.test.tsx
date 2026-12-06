@@ -50,6 +50,7 @@ const exitGuardMock = vi.hoisted(() => ({
     isSessionVerified: false,
     isSigningSession: false,
     signSession: vi.fn(),
+    clearSession: vi.fn(),
     pushStatusMessage: 'Local alerts ready',
     pushToken: null as string | null,
     triggerLocalTestAlert: vi.fn().mockResolvedValue('notif-1'),
@@ -97,7 +98,7 @@ const DEMO_SCAN_RESPONSE = vi.hoisted(() => ({
       exitGapPct: 15.3,
       priceImpactPct: 0.15,
       routeLabels: ['Raydium'],
-      quoteExpiresAt: '2026-12-06T10:05:00Z',
+      quoteExpiresAt: new Date(Date.now() + 60_000).toISOString(),
       status: 'executable',
       statusReason: null,
       pinnedPool: {
@@ -136,18 +137,23 @@ describe('HomeScreen', () => {
     exitGuardMock.current.isSessionVerified = false;
   });
 
-  it('renders Demo Wallet exit gap, CoinGecko attribution, and local test alert trigger', async () => {
+  it('renders all 3 exit-truth numbers, CoinGecko attribution, and forwards demo context on local test alert', async () => {
     const screen = await renderWithProviders(<HomeScreen />);
 
     expect(await screen.findByText('Blep')).toBeTruthy();
+    expect(screen.getByText('$2,855.55')).toBeTruthy();
+    expect(screen.getByText('2,418.75 USDC')).toBeTruthy();
+    expect(screen.getByText('2,382.46875 USDC')).toBeTruthy();
     expect(screen.getByText(/Full-position quote is 15\.3% below reference/)).toBeTruthy();
     expect(screen.getByText(/Market & pool data provided by/)).toBeTruthy();
 
     await fireEvent.press(screen.getByText('Send Test Alert (Local)'));
-    expect(exitGuardMock.current.triggerLocalTestAlert).toHaveBeenCalledWith(
-      '5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupump',
-      'Blep'
-    );
+    expect(exitGuardMock.current.triggerLocalTestAlert).toHaveBeenCalledWith({
+      mint: '5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupump',
+      symbol: 'Blep',
+      isDemo: true,
+      wallet: '95ddWCEqs7bX1vAPFXgAxNKmYkCvpQFiurCk4KWg2AST',
+    });
   });
 
   it('shows Sign Session (0 SOL Fee) when wallet is connected', async () => {

@@ -33,6 +33,40 @@ export function formatTokenAmount(
   return symbol ? `${formatted} ${symbol}` : formatted;
 }
 
+/**
+ * Formats an exact integer token amount string using pure BigInt / string arithmetic
+ * with zero floating-point rounding or 2^53 precision loss.
+ */
+export function formatExactRawTokenAmount(
+  raw: string | null | undefined,
+  decimals: number,
+  symbol?: string
+): string {
+  if (!raw || !/^\d+$/.test(raw)) return '—';
+  const value = BigInt(raw);
+  if (decimals <= 0) {
+    const intFormatted = addThousandsSeparators(value.toString());
+    return symbol ? `${intFormatted} ${symbol}` : intFormatted;
+  }
+
+  const base = 10n ** BigInt(decimals);
+  const whole = value / base;
+  const frac = value % base;
+
+  const wholeFormatted = addThousandsSeparators(whole.toString());
+  if (frac === 0n) {
+    return symbol ? `${wholeFormatted} ${symbol}` : wholeFormatted;
+  }
+
+  const fracPadded = frac.toString().padStart(decimals, '0').replace(/0+$/, '');
+  const formatted = `${wholeFormatted}.${fracPadded}`;
+  return symbol ? `${formatted} ${symbol}` : formatted;
+}
+
+function addThousandsSeparators(intStr: string): string {
+  return intStr.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
 export function formatShortAddress(addr: string, chars = 4): string {
   if (addr.length <= chars * 2 + 3) return addr;
   return `${addr.slice(0, chars)}…${addr.slice(-chars)}`;

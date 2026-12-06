@@ -25,11 +25,13 @@ import {
   EXITGUARD_ALERT_CHANNEL_ID,
   extractDeepLinkMintFromData,
   extractDeepLinkMintFromUrl,
+  extractDeepLinkTargetFromData,
   initializeNotificationsAndPushToken,
   scheduleLocalTestAlert,
 } from '@/lib/notifications';
 
 const VALID_MINT = '5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupump';
+const DEMO_WALLET = '95ddWCEqs7bX1vAPFXgAxNKmYkCvpQFiurCk4KWg2AST';
 
 describe('Notifications & deep-link handling', () => {
   beforeEach(() => {
@@ -74,7 +76,7 @@ describe('Notifications & deep-link handling', () => {
     expect(notifMocks.getDevicePushTokenAsync).not.toHaveBeenCalled();
   });
 
-  it('handles missing Google Play Services / FCM cleanly while keeping local alerts working', async () => {
+  it('handles missing Google Play Services / FCM cleanly while keeping local alerts with demo context working', async () => {
     notifMocks.getDevicePushTokenAsync.mockRejectedValueOnce(
       new Error('SERVICE_NOT_AVAILABLE')
     );
@@ -83,28 +85,39 @@ describe('Notifications & deep-link handling', () => {
     expect(res.pushToken).toBeNull();
     expect(res.statusMessage).toContain('Local alerts ready');
 
-    const id = await scheduleLocalTestAlert({ mint: VALID_MINT, symbol: 'Blep' });
+    const id = await scheduleLocalTestAlert({
+      mint: VALID_MINT,
+      symbol: 'Blep',
+      isDemo: true,
+      wallet: DEMO_WALLET,
+    });
     expect(id).toBe('notif-id-1');
     expect(notifMocks.scheduleNotificationAsync).toHaveBeenCalledWith(
       expect.objectContaining({
         content: expect.objectContaining({
-          data: {
+          data: expect.objectContaining({
             mint: VALID_MINT,
-            url: `exitguard://holding/${VALID_MINT}`,
+            isDemo: '1',
+            wallet: DEMO_WALLET,
             isTestAlert: 'true',
-          },
+          }),
         }),
       })
     );
   });
 
-  it('extracts valid mint from notification data payload and deep-link URL', () => {
+  it('extracts valid mint and demo context from notification data and deep-link URL', () => {
     expect(
-      extractDeepLinkMintFromData({
+      extractDeepLinkTargetFromData({
         mint: VALID_MINT,
-        url: `exitguard://holding/${VALID_MINT}`,
+        isDemo: '1',
+        wallet: DEMO_WALLET,
       })
-    ).toBe(VALID_MINT);
+    ).toEqual({
+      mint: VALID_MINT,
+      isDemo: true,
+      wallet: DEMO_WALLET,
+    });
 
     expect(
       extractDeepLinkMintFromData({

@@ -26,14 +26,32 @@ import {
 } from '@/lib/api';
 import {
   describeExitGap,
+  formatExactRawTokenAmount,
   formatShortAddress,
   formatTimestamp,
   formatTokenAmount,
   formatUsd,
 } from '@/lib/format';
+import type { OutputMintSymbol } from '@/lib/types';
+
+interface ReviewedConfirmQuote {
+  inputMint: string;
+  symbol: string;
+  outputSymbol: OutputMintSymbol;
+  spendableRaw: string;
+  spendableUi: number;
+  executableOutUi: number | null;
+  minOutRaw: string;
+  routeLabels: string[];
+  quoteExpiresAt: string;
+}
 
 export default function HoldingDetailScreen() {
-  const { mint, isDemo: isDemoParam, wallet: walletParam } = useLocalSearchParams<{
+  const {
+    mint,
+    isDemo: isDemoParam,
+    wallet: walletParam,
+  } = useLocalSearchParams<{
     mint: string;
     isDemo?: string;
     wallet?: string;
@@ -52,14 +70,15 @@ export default function HoldingDetailScreen() {
   } = useExitGuard();
 
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [reviewedQuote, setReviewedQuote] = useState<ReviewedConfirmQuote | null>(null);
   const [isExecuting, setIsExecuting] = useState(false);
   const [isTogglingWatch, setIsTogglingWatch] = useState(false);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   const mintStr = Array.isArray(mint) ? mint[0] : mint || '';
-  const isDemoView = (Array.isArray(isDemoParam) ? isDemoParam[0] : isDemoParam) === '1';
+  const isDemoView =
+    (Array.isArray(isDemoParam) ? isDemoParam[0] : isDemoParam) === '1';
   const demoWalletStr = Array.isArray(walletParam) ? walletParam[0] : walletParam || '';
   const queryWallet = isDemoView && demoWalletStr ? demoWalletStr : account?.address;
 
@@ -76,7 +95,6 @@ export default function HoldingDetailScreen() {
 
   const holding = holdingQuery.data?.holding;
 
-  // Countdown & auto-refresh when Jupiter quote expires
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
@@ -87,7 +105,13 @@ export default function HoldingDetailScreen() {
   const quoteSecondsLeft =
     quoteExpiresMs !== null ? Math.max(0, Math.ceil((quoteExpiresMs - nowMs) / 1000)) : null;
   const isQuoteExpired =
-    holding?.status === 'executable' && quoteSecondsLeft !== null && quoteSecondsLeft === 0;
+    holding?.status === 'executable' &&
+    quoteSecondsLeft !== null &&
+    quoteSecondsLeft === 0;
+
+  const isReviewedExpired = Boolean(
+    reviewedQuote && nowMs >= new Date(reviewedQuote.quoteExpiresAt).getTime()
+  );
 
   // Auto-refresh at most once per expired quote timestamp so offline failures never loop
   const lastAutoRefreshedAt = useRef<string | null>(null);
@@ -159,24 +183,57 @@ export default function HoldingDetailScreen() {
     }
   };
 
+  const openConfirmModal = () => {
+    if (
+      !holding ||
+      !holding.minOutRaw ||
+      !holding.quoteExpiresAt ||
+      isQuoteExpired
+    ) {
+      return;
+    }
+    setErrorBanner(null);
+    setReviewedQuote({
+      inputMint: holding.mint,
+      symbol: holding.symbol,
+      outputSymbol: holding.outputSymbol,
+      spendableRaw: holding.spendableRaw,
+      spendableUi: holding.spendableUi,
+      executableOutUi: holding.executableOutUi,
+      minOutRaw: holding.minOutRaw,
+      routeLabels: holding.routeLabels,
+      quoteExpiresAt: holding.quoteExpiresAt,
+    });
+  };
+
   /**
-   * Swap transaction is built & preflight-simulated ONLY after explicit Confirm tap
-   * to prevent stale blockhashes during wallet approval.
+   * Swap transaction is built & preflight-simulated ONLY after explicit Confirm tap.
+   * Enforces the user's reviewed minOutRaw floor both server-side and client-side.
    */
   const handleConfirmExit = async () => {
-    if (!holding || !account) return;
+    if (!reviewedQuote || !account || isReviewedExpired || isFetching) return;
     setIsExecuting(true);
     setErrorBanner(null);
 
     try {
       const built = await buildSwapTx(apiBaseUrl, {
         walletPubkey: account.address,
-        inputMint: holding.mint,
-        outputMint,
-        amountRaw: holding.spendableRaw,
-        expectedMinOutRaw: holding.minOutRaw ?? undefined,
+        inputMint: reviewedQuote.inputMint,
+        outputMint: reviewedQuote.outputSymbol,
+        amountRaw: reviewedQuote.spendableRaw,
+        expectedMinOutRaw: reviewedQuote.minOutRaw,
         slippageBps: 150,
       });
+
+      // Double-check client-side that the built transaction enforces >= reviewed floor
+      if (BigInt(built.quote.minOutRaw) < BigInt(reviewedQuote.minOutRaw)) {
+        setReviewedQuote(null);
+        void refetch();
+        setErrorBanner(
+          'Rebuilt minimum received dropped below your reviewed floor. Quote refreshed — review before confirming.'
+        );
+        return;
+      }
 
       const txBytes = toUint8Array(built.swapTransactionBase64);
       const signature = await sendRawTransaction(txBytes, {
@@ -184,20 +241,24 @@ export default function HoldingDetailScreen() {
         maxRetries: 3,
       });
 
-      setConfirmOpen(false);
+      setReviewedQuote(null);
       router.replace({
         pathname: '/receipt/[signature]',
         params: {
           signature,
           walletPubkey: account.address,
-          inputMint: holding.mint,
-          inputSymbol: holding.symbol,
-          outputMint,
+          inputMint: reviewedQuote.inputMint,
+          inputSymbol: reviewedQuote.symbol,
+          outputMint: reviewedQuote.outputSymbol,
           expectedOutUi: String(built.quote.expectedOutUi),
+          ...(built.lastValidBlockHeight
+            ? { lastValidBlockHeight: String(built.lastValidBlockHeight) }
+            : {}),
+          ...(built.txMessageHash ? { txMessageHash: built.txMessageHash } : {}),
         },
       });
     } catch (err) {
-      setConfirmOpen(false);
+      setReviewedQuote(null);
       if (err instanceof SeekerConnectError && err.code === 'cancelled') {
         return;
       }
@@ -214,9 +275,11 @@ export default function HoldingDetailScreen() {
     !isDemoView &&
     Boolean(account) &&
     Boolean(holding) &&
+    Boolean(holding?.minOutRaw) &&
     BigInt(holding?.spendableRaw || '0') > 0n &&
     holding?.status === 'executable' &&
-    !isQuoteExpired;
+    !isQuoteExpired &&
+    !isFetching;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['bottom']}>
@@ -226,7 +289,7 @@ export default function HoldingDetailScreen() {
           <RefreshControl
             tintColor="#34D399"
             refreshing={holdingQuery.isRefetching}
-            onRefresh={() => void holdingQuery.refetch()}
+            onRefresh={() => void refetch()}
           />
         }
       >
@@ -244,10 +307,7 @@ export default function HoldingDetailScreen() {
                 ? holdingQuery.error.message
                 : 'Unable to load holding details'}
             </Text>
-            <Pressable
-              style={styles.secondaryBtn}
-              onPress={() => void holdingQuery.refetch()}
-            >
+            <Pressable style={styles.secondaryBtn} onPress={() => void refetch()}>
               <Text style={styles.secondaryBtnText}>Retry</Text>
             </Pressable>
           </View>
@@ -259,7 +319,9 @@ export default function HoldingDetailScreen() {
                 <View>
                   <Text style={styles.symbolTitle}>{holding.symbol}</Text>
                   <Text style={styles.nameSubtitle}>{holding.name}</Text>
-                  <Text style={styles.monoText}>{formatShortAddress(holding.mint, 6)}</Text>
+                  <Text style={styles.monoText}>
+                    {formatShortAddress(holding.mint, 6)}
+                  </Text>
                 </View>
                 <View style={styles.outputToggle}>
                   {(['USDC', 'SKR'] as const).map((sym) => (
@@ -286,7 +348,9 @@ export default function HoldingDetailScreen() {
 
               <View style={styles.balanceRow}>
                 <Text style={styles.metricLabel}>
-                  {isDemoView ? 'Demo Wallet Balance (Read-Only)' : 'Connected Spendable Balance'}
+                  {isDemoView
+                    ? 'Demo Wallet Balance (Read-Only)'
+                    : 'Connected Spendable Balance'}
                 </Text>
                 <Text style={styles.balanceValue}>
                   {isDemoView || account
@@ -344,10 +408,12 @@ export default function HoldingDetailScreen() {
               </View>
 
               <View style={styles.minReceivedRow}>
-                <Text style={styles.metricLabel}>3. Minimum {holding.outputSymbol} Received</Text>
+                <Text style={styles.metricLabel}>
+                  3. Minimum {holding.outputSymbol} Received
+                </Text>
                 <Text style={styles.minValue}>
-                  {holding.minOutUi !== null
-                    ? formatTokenAmount(holding.minOutUi, holding.outputSymbol)
+                  {holding.minOutRaw
+                    ? formatExactRawTokenAmount(holding.minOutRaw, 6, holding.outputSymbol)
                     : '—'}
                 </Text>
               </View>
@@ -362,7 +428,8 @@ export default function HoldingDetailScreen() {
 
               {holding.routeLabels.length > 0 ? (
                 <Text style={styles.helperText}>
-                  Route: {holding.routeLabels.join(' → ')} · Quotes are estimates until executed on-chain.
+                  Route: {holding.routeLabels.join(' → ')} · Quotes are estimates until
+                  executed on-chain.
                 </Text>
               ) : null}
             </View>
@@ -398,8 +465,14 @@ export default function HoldingDetailScreen() {
               {holding.pinnedPool ? (
                 <>
                   <Text style={styles.poolName}>
-                    {holding.pinnedPool.poolName || 'Primary Pool'} ({formatShortAddress(holding.pinnedPool.poolAddress)})
+                    {holding.pinnedPool.poolName || 'Primary Pool'} (
+                    {formatShortAddress(holding.pinnedPool.poolAddress)})
                   </Text>
+                  {holding.pinnedPool.baselineResetReason ? (
+                    <Text style={styles.gapAlertText}>
+                      {holding.pinnedPool.baselineResetReason}
+                    </Text>
+                  ) : null}
                   <View style={styles.truthGrid}>
                     <View style={styles.truthBox}>
                       <Text style={styles.metricLabel}>Current USD Reserve</Text>
@@ -434,16 +507,22 @@ export default function HoldingDetailScreen() {
                       <Text style={styles.metricLabel}>
                         Recent Reserve Snapshots ({holding.reserveHistory.length})
                       </Text>
-                      {holding.reserveHistory.slice(-5).reverse().map((snap, idx) => (
-                        <View key={`${snap.capturedAt}-${idx}`} style={styles.historyRow}>
-                          <Text style={styles.historyTime}>
-                            {formatTimestamp(snap.capturedAt)}
-                          </Text>
-                          <Text style={styles.historyVal}>
-                            {formatUsd(snap.reserveUsd)}
-                          </Text>
-                        </View>
-                      ))}
+                      {holding.reserveHistory
+                        .slice(-5)
+                        .reverse()
+                        .map((snap, idx) => (
+                          <View
+                            key={`${snap.capturedAt}-${idx}`}
+                            style={styles.historyRow}
+                          >
+                            <Text style={styles.historyTime}>
+                              {formatTimestamp(snap.capturedAt)}
+                            </Text>
+                            <Text style={styles.historyVal}>
+                              {formatUsd(snap.reserveUsd)}
+                            </Text>
+                          </View>
+                        ))}
                     </View>
                   ) : null}
                 </>
@@ -496,12 +575,15 @@ export default function HoldingDetailScreen() {
               <Pressable
                 style={[styles.primaryBtn, !canExit && styles.disabledBtn]}
                 disabled={!canExit}
-                onPress={() => setConfirmOpen(true)}
+                onPress={openConfirmModal}
+                testID="open-exit-confirm"
               >
                 <Text style={styles.primaryBtnText}>
                   {canExit
                     ? `Exit 100% ${holding.symbol} → ${holding.outputSymbol}`
-                    : holding.statusReason || 'Quote Unavailable'}
+                    : isQuoteExpired
+                      ? 'Quote Expired — Tap Timer Above to Refresh'
+                      : holding.statusReason || 'Quote Unavailable'}
                 </Text>
               </Pressable>
             )}
@@ -511,13 +593,13 @@ export default function HoldingDetailScreen() {
         )}
       </ScrollView>
 
-      {/* Pre-Sign Confirmation Sheet */}
+      {/* Pre-Sign Confirmation Sheet (bound to snapshotted reviewed quote) */}
       <Modal
-        visible={confirmOpen}
+        visible={Boolean(reviewedQuote)}
         transparent
         animationType="slide"
         onRequestClose={() => {
-          if (!isExecuting) setConfirmOpen(false);
+          if (!isExecuting) setReviewedQuote(null);
         }}
       >
         <View style={styles.modalOverlay}>
@@ -525,44 +607,66 @@ export default function HoldingDetailScreen() {
             <Text style={styles.modalTitle}>Confirm Mainnet Exit</Text>
             <Text style={styles.helperText}>
               Transaction is built and preflight-simulated right after you tap Confirm,
-              then submitted via MWA signAndSendTransaction.
+              enforcing at least your reviewed minimum received.
             </Text>
 
-            {holding ? (
+            {reviewedQuote ? (
               <View style={styles.modalDetails}>
                 <View style={styles.rowBetween}>
                   <Text style={styles.metricLabel}>Selling (100% spendable)</Text>
                   <Text style={styles.minValue}>
-                    {formatTokenAmount(holding.spendableUi, holding.symbol)}
+                    {formatTokenAmount(reviewedQuote.spendableUi, reviewedQuote.symbol)}
                   </Text>
                 </View>
                 <View style={styles.rowBetween}>
                   <Text style={styles.metricLabel}>Estimated Output</Text>
                   <Text style={styles.minValue}>
-                    {formatTokenAmount(holding.executableOutUi, holding.outputSymbol)}
+                    {formatTokenAmount(
+                      reviewedQuote.executableOutUi,
+                      reviewedQuote.outputSymbol
+                    )}
                   </Text>
                 </View>
                 <View style={styles.rowBetween}>
                   <Text style={styles.metricLabel}>Minimum Received (1.5% slip)</Text>
                   <Text style={styles.minValue}>
-                    {formatTokenAmount(holding.minOutUi, holding.outputSymbol)}
+                    {formatExactRawTokenAmount(
+                      reviewedQuote.minOutRaw,
+                      6,
+                      reviewedQuote.outputSymbol
+                    )}
                   </Text>
                 </View>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.metricLabel}>Platform / Priority Fee Cap</Text>
+                  <Text style={styles.minValue}>0 bps · ≤ 0.001 SOL</Text>
+                </View>
               </View>
+            ) : null}
+
+            {isReviewedExpired ? (
+              <Text style={styles.errorText}>
+                Reviewed quote expired. Close and refresh before confirming.
+              </Text>
             ) : null}
 
             <View style={styles.buttonRow}>
               <Pressable
                 style={[styles.outlineBtn, styles.flexBtn]}
                 disabled={isExecuting}
-                onPress={() => setConfirmOpen(false)}
+                onPress={() => setReviewedQuote(null)}
               >
                 <Text style={styles.outlineBtnText}>Cancel</Text>
               </Pressable>
               <Pressable
-                style={[styles.primaryBtn, styles.flexBtn]}
-                disabled={isExecuting}
+                style={[
+                  styles.primaryBtn,
+                  styles.flexBtn,
+                  (isExecuting || isReviewedExpired || isFetching) && styles.disabledBtn,
+                ]}
+                disabled={isExecuting || isReviewedExpired || isFetching}
                 onPress={() => void handleConfirmExit()}
+                testID="confirm-exit-sign"
               >
                 {isExecuting ? (
                   <ActivityIndicator color="#04140D" size="small" />

@@ -76,8 +76,8 @@ npm test
 npx expo prebuild -p android
 ```
 
-- Local emulator builds default `API_BASE_URL` to `http://10.0.2.2:3101` (or `http://127.0.0.1:3101` with `adb reverse tcp:3101 tcp:3101`). You can also switch `API_BASE_URL` directly inside the app's header API settings.
-- Android release builds enforce **HTTPS-only** for all remote domains (`network_security_config.xml`) while permitting loopback (`10.0.2.2`, `127.0.0.1`, `localhost`) for local testing.
+- Local debug builds default `API_BASE_URL` to `http://10.0.2.2:3101` (or `http://127.0.0.1:3101` with `adb reverse tcp:3101 tcp:3101`).
+- Production Android release builds enforce **strict HTTPS-only** (`network_security_config.xml`) and require `EXITGUARD_KEYSTORE_PATH` (failing loudly if unset). Local emulator release testing must explicitly opt in with `EXITGUARD_ALLOW_LOCAL_HTTP=true` and `EXITGUARD_ALLOW_DEBUG_SIGNING=true`.
 
 ### 3. Push Alerts (Local + Optional Remote FCM)
 
