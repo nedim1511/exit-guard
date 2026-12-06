@@ -231,13 +231,14 @@ function createMockContext(opts?: {
   return { ctx, wallet, walletPubkey, solana, coingecko, jupiter, push };
 }
 
-describe('ExitGuard backend API', () => {
+describe('ExitGuards backend API', () => {
   it('returns cached health diagnostics without leaking secrets', async () => {
     const { ctx, solana } = createMockContext();
     const res1 = await request(ctx.app).get('/health');
     const res2 = await request(ctx.app).get('/health');
     expect(res1.status).toBe(200);
     expect(res2.status).toBe(200);
+    expect(res1.body.service).toBe('exitguards-backend');
     expect(res1.body.solanaSlot).toBe(478_150_000);
     // Second health check within 10s must use cached slot (no extra RPC hit)
     expect(solana.getLatestSlot).toHaveBeenCalledTimes(1);
@@ -251,6 +252,7 @@ describe('ExitGuard backend API', () => {
       .post('/api/auth/challenge')
       .send({ walletPubkey });
     expect(c1.status).toBe(200);
+    expect(c1.body.message).toContain('ExitGuards Session Verification');
     const msgBytes1 = Buffer.from(c1.body.message, 'utf8');
     const sig1 = nacl.sign.detached(msgBytes1, wallet.secretKey);
 
@@ -424,7 +426,14 @@ describe('ExitGuard backend API', () => {
       });
     expect(testPush.status).toBe(200);
     expect(push.sendAlert).toHaveBeenCalledWith(
-      expect.objectContaining({ pushToken: 'registered-session-fcm-token' })
+      expect.objectContaining({
+        pushToken: 'registered-session-fcm-token',
+        title: 'Test Alert: ExitGuards Push Active',
+        data: expect.objectContaining({
+          mint: MINT_THIN,
+          url: `exitguards://holding/${MINT_THIN}`,
+        }),
+      })
     );
 
     const delWatch = await request(ctx.app)

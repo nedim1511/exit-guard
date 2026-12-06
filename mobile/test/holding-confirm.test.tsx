@@ -27,9 +27,9 @@ vi.mock('@/components/seeker-wallet-provider', () => ({
   }),
 }));
 
-vi.mock('@/components/exitguard-provider', () => ({
-  useExitGuard: () => ({
-    apiBaseUrl: 'https://api.exitguard.example',
+vi.mock('@/components/exitguards-provider', () => ({
+  useExitGuards: () => ({
+    apiBaseUrl: 'https://api.exitguards.com',
     outputMint: 'USDC',
     setOutputMint: vi.fn(),
     sessionToken: 'session-token-123456',
@@ -132,7 +132,7 @@ describe('HoldingDetailScreen confirm floor guard', () => {
     await fireEvent.press(confirmBtn);
 
     expect(apiMocks.buildSwapTx).toHaveBeenCalledWith(
-      'https://api.exitguard.example',
+      'https://api.exitguards.com',
       expect.objectContaining({
         expectedMinOutRaw: '98500000',
       })

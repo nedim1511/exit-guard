@@ -74,7 +74,7 @@ describe('NotificationDeepLinkListener', () => {
 
   it('gives an explicit deep-link URI precedence over an older cached notification response', async () => {
     vi.spyOn(Linking, 'getInitialURL').mockResolvedValueOnce(
-      `exitguard://holding/${VALID_MINT}`
+      `exitguards://holding/${VALID_MINT}`
     );
     notifMocks.getLastNotificationResponseAsync.mockResolvedValueOnce({
       notification: {
@@ -94,5 +94,32 @@ describe('NotificationDeepLinkListener', () => {
     });
     expect(notifMocks.getLastNotificationResponseAsync).not.toHaveBeenCalled();
     expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  it('routes remote FCM notification tap using exitguards:// URL payload', async () => {
+    vi.spyOn(Linking, 'getInitialURL').mockResolvedValueOnce(null);
+    notifMocks.getLastNotificationResponseAsync.mockResolvedValueOnce({
+      notification: {
+        request: {
+          identifier: 'fcm-alert-1',
+          content: {
+            data: {
+              url: `exitguards://holding/${VALID_MINT}`,
+            },
+          },
+        },
+      },
+    });
+
+    await render(<NotificationDeepLinkListener />);
+
+    await waitFor(() => {
+      expect(routerPush).toHaveBeenCalledWith({
+        pathname: '/holding/[mint]',
+        params: {
+          mint: VALID_MINT,
+        },
+      });
+    });
   });
 });

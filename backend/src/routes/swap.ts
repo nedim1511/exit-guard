@@ -2,7 +2,7 @@ import { PublicKey } from '@solana/web3.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { resolveOutputToken, type AppConfig } from '../config';
-import type { ExitGuardStore } from '../db';
+import type { ExitGuardsStore } from '../db';
 import { JupiterService } from '../services/jupiter';
 import {
   computeTransactionMessageHash,
@@ -30,7 +30,7 @@ const verifySchema = z.object({
 
 export function createSwapRouter(deps: {
   config: AppConfig;
-  store: ExitGuardStore;
+  store: ExitGuardsStore;
   solana: SolanaService;
   jupiter: JupiterService;
 }) {

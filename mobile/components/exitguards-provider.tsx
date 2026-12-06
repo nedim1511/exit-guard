@@ -27,8 +27,8 @@ import {
 } from '@/lib/notifications';
 import type { OutputMintSymbol } from '@/lib/types';
 
-const STORAGE_API_URL = 'exitguard.apiBaseUrl';
-const STORAGE_SESSION = 'exitguard.session';
+const STORAGE_API_URL = 'exitguards.apiBaseUrl';
+const STORAGE_SESSION = 'exitguards.session';
 
 interface StoredSession {
   apiBaseUrl: string;
@@ -37,7 +37,7 @@ interface StoredSession {
   verifiedAt: string;
 }
 
-export interface ExitGuardContextValue {
+export interface ExitGuardsContextValue {
   apiBaseUrl: string;
   setApiBaseUrl: (next: string) => Promise<void>;
   outputMint: OutputMintSymbol;
@@ -69,15 +69,15 @@ export interface ExitGuardContextValue {
   }>;
 }
 
-const ExitGuardContext = createContext<ExitGuardContextValue>(
-  {} as ExitGuardContextValue
+const ExitGuardsContext = createContext<ExitGuardsContextValue>(
+  {} as ExitGuardsContextValue
 );
 
-export function useExitGuard() {
-  return useContext(ExitGuardContext);
+export function useExitGuards() {
+  return useContext(ExitGuardsContext);
 }
 
-export function ExitGuardProvider({ children }: PropsWithChildren) {
+export function ExitGuardsProvider({ children }: PropsWithChildren) {
   const { account, isRestoring, signMessages } = useSeekerWallet();
 
   const [apiBaseUrl, setApiBaseUrlState] = useState(DEFAULT_API_BASE_URL);
@@ -253,7 +253,7 @@ export function ExitGuardProvider({ children }: PropsWithChildren) {
 
   const isSessionVerified = Boolean(activeSession);
 
-  const value = useMemo<ExitGuardContextValue>(
+  const value = useMemo<ExitGuardsContextValue>(
     () => ({
       apiBaseUrl,
       setApiBaseUrl,
@@ -296,6 +296,6 @@ export function ExitGuardProvider({ children }: PropsWithChildren) {
   );
 
   return (
-    <ExitGuardContext.Provider value={value}>{children}</ExitGuardContext.Provider>
+    <ExitGuardsContext.Provider value={value}>{children}</ExitGuardsContext.Provider>
   );
 }

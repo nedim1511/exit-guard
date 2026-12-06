@@ -1,12 +1,12 @@
 import { Router } from 'express';
-import type { ExitGuardStore } from '../db';
+import type { ExitGuardsStore } from '../db';
 import type { PushService } from '../services/push';
 import type { SolanaService } from '../services/solana';
 
 const HEALTH_SLOT_CACHE_MS = 10_000;
 
 export function createHealthRouter(deps: {
-  store: ExitGuardStore;
+  store: ExitGuardsStore;
   solana: SolanaService;
   push: PushService;
 }) {
@@ -30,7 +30,7 @@ export function createHealthRouter(deps: {
 
     res.json({
       ok: true,
-      service: 'exitguard-backend',
+      service: 'exitguards-backend',
       timestamp: new Date().toISOString(),
       polledPools,
       fcmEnabled: pushStatus.fcmEnabled,

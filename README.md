@@ -1,8 +1,8 @@
-# ExitGuard — Position-Sized Exit Truth & Pool Reserve Alerts for Solana Seeker
+# ExitGuards — Position-Sized Exit Truth & Pool Reserve Alerts for Solana Seeker
 
-ExitGuard is a native Android Solana Mobile app (built for Solana Seeker) and TypeScript/SQLite backend that exposes the real executable value of long-tail SPL holdings before you try to sell.
+ExitGuards ([exitguards.com](https://exitguards.com)) is a native Android Solana Mobile app (built for Solana Seeker) and TypeScript/SQLite backend (`https://api.exitguards.com`) that exposes the real executable value of long-tail SPL holdings before you try to sell.
 
-Wallets display a token's "paper value" (`spot price × balance`). On thin Solana pools, selling a full position incurs severe price impact, and pool USD reserves can fall rapidly. ExitGuard puts position-sized exit truth on the first screen:
+Wallets display a token's "paper value" (`spot price × balance`). On thin Solana pools, selling a full position incurs severe price impact, and pool USD reserves can fall rapidly. ExitGuards puts position-sized exit truth on the first screen:
 
 1. **CoinGecko Reference Value** (`reference spot price × spendable balance`)
 2. **Fresh Full-Position Jupiter Quote** (to **USDC** or **SKR**) highlighting the exact **Exit Gap %**
@@ -42,7 +42,7 @@ All CoinGecko requests run strictly server-side in [`backend/src/services/coinge
 ## Repository Structure
 
 ```text
-exitguard/
+exitguards/
 ├── mobile/                 # Expo / React Native Seeker app (`npx solana-mobile@latest create`)
 ├── backend/                # Node.js + TypeScript + Express + SQLite API & reserve poller
 ├── deploy/                 # PM2 process config and Nginx HTTPS reverse-proxy example
@@ -77,11 +77,11 @@ npx expo prebuild -p android
 ```
 
 - Local debug builds default `API_BASE_URL` to `http://10.0.2.2:3101` (or `http://127.0.0.1:3101` with `adb reverse tcp:3101 tcp:3101`).
-- Production Android release builds enforce **strict HTTPS-only** (`network_security_config.xml`) and require `EXITGUARD_KEYSTORE_PATH` (failing loudly if unset). Local emulator release testing must explicitly opt in with `EXITGUARD_ALLOW_LOCAL_HTTP=true` and `EXITGUARD_ALLOW_DEBUG_SIGNING=true`.
+- Production Android release builds enforce **strict HTTPS-only** (`network_security_config.xml`) and require `EXITGUARDS_KEYSTORE_PATH` (failing loudly if unset). Local emulator release testing must explicitly opt in with `EXITGUARDS_ALLOW_LOCAL_HTTP=true` and `EXITGUARDS_ALLOW_DEBUG_SIGNING=true`.
 
 ### 3. Push Alerts (Local + Optional Remote FCM)
 
-- **Local Test Alert (`Send Test Alert (Local)`):** Creates the `exitguard-alerts` Android notification channel before requesting permissions and fires a local notification routed through the same cold-start deep-link handler (`exitguard://holding/<mint>`) — works on emulators without Google Play Services.
+- **Local Test Alert (`Send Test Alert (Local)`):** Creates the `exitguards-alerts` Android notification channel before requesting permissions and fires a local notification routed through the same cold-start deep-link handler (`exitguards://holding/<mint>`) — works on emulators without Google Play Services.
 - **Remote FCM Push (`Send Remote Push` & `-20%` Pool Reserve Watcher):**
   - Place your gitignored `google-services.json` in `mobile/google-services.json` before `expo prebuild` / Gradle build (`app.config.ts` detects it automatically).
   - Set `FIREBASE_SERVICE_ACCOUNT_PATH` in `backend/.env` pointing to your gitignored Firebase Admin SDK JSON.
@@ -94,10 +94,10 @@ npx expo prebuild -p android
 cd mobile
 npx expo prebuild -p android --clean
 cd android
-EXITGUARD_KEYSTORE_PATH=/path/to/your-release.jks \
-EXITGUARD_KEYSTORE_PASSWORD=... \
-EXITGUARD_KEY_ALIAS=exitguard \
-EXITGUARD_KEY_PASSWORD=... \
+EXITGUARDS_KEYSTORE_PATH=/path/to/your-release.jks \
+EXITGUARDS_KEYSTORE_PASSWORD=... \
+EXITGUARDS_KEY_ALIAS=exitguards \
+EXITGUARDS_KEY_PASSWORD=... \
 ./gradlew :app:assembleRelease
 ```
 
@@ -107,4 +107,4 @@ Output APK: `mobile/android/app/build/outputs/apk/release/app-release.apk` (conf
 
 ## VPS Production Deployment (PM2 + Nginx HTTPS)
 
-See [`deploy/ecosystem.config.cjs`](./deploy/ecosystem.config.cjs) and [`deploy/nginx-exitguard.conf.example`](./deploy/nginx-exitguard.conf.example) for running the backend behind TLS on a VPS, then build the release APK with `EXPO_PUBLIC_API_BASE_URL=https://api.yourdomain.com`.
+See [`deploy/ecosystem.config.cjs`](./deploy/ecosystem.config.cjs) and [`deploy/nginx-exitguards.conf.example`](./deploy/nginx-exitguards.conf.example) for running the backend behind TLS on a VPS (`https://api.exitguards.com`), then build the release APK with `EXPO_PUBLIC_API_BASE_URL=https://api.exitguards.com`.

@@ -1,5 +1,5 @@
 {
-  "name": "mobile",
+  "name": "exitguards-mobile",
   "scripts": {
     "android": "expo run:android",
     "android:build": "expo prebuild -p android",
@@ -19,8 +19,8 @@
     "test:watch": "vitest",
     "web": "expo start --web"
   },
-  "displayName": "Expo Kit Minimal example",
-  "description": "A minimal template for building a Solana mobile app with Expo, React Native, and Solana Kit.",
+  "displayName": "ExitGuards",
+  "description": "ExitGuards — Position-Sized Exit Truth & Pool Reserve Alerts for Solana Seeker",
   "usecase": "Mobile",
   "keywords": [
     "expo",

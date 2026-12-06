@@ -18,7 +18,7 @@ const STRICT_HTTPS_SECURITY_XML = `<?xml version="1.0" encoding="utf-8"?>
 </network-security-config>
 `;
 
-// Debug-only (or explicit EXITGUARD_ALLOW_LOCAL_HTTP=true) local loopback / emulator exceptions.
+// Debug-only (or explicit EXITGUARDS_ALLOW_LOCAL_HTTP=true) local loopback / emulator exceptions.
 const DEBUG_LOCAL_SECURITY_XML = `<?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
@@ -34,7 +34,7 @@ const DEBUG_LOCAL_SECURITY_XML = `<?xml version="1.0" encoding="utf-8"?>
 </network-security-config>
 `;
 
-function withExitGuardNetworkSecurity(config) {
+function withExitGuardsNetworkSecurity(config) {
   config = withAndroidManifest(config, (cfg) => {
     const app = cfg.modResults.manifest.application?.[0];
     if (app) {
@@ -48,7 +48,7 @@ function withExitGuardNetworkSecurity(config) {
   config = withDangerousMod(config, [
     'android',
     async (cfg) => {
-      const allowLocalHttp = process.env.EXITGUARD_ALLOW_LOCAL_HTTP === 'true';
+      const allowLocalHttp = process.env.EXITGUARDS_ALLOW_LOCAL_HTTP === 'true';
       const mainXmlDir = path.join(
         cfg.modRequest.platformProjectRoot,
         'app/src/main/res/xml'
@@ -76,7 +76,7 @@ function withExitGuardNetworkSecurity(config) {
   return config;
 }
 
-function withExitGuardArchitectures(config) {
+function withExitGuardsArchitectures(config) {
   return withGradleProperties(config, (cfg) => {
     const props = cfg.modResults;
     const targetKey = 'reactNativeArchitectures';
@@ -96,19 +96,19 @@ function withExitGuardArchitectures(config) {
   });
 }
 
-function withExitGuardReleaseSigning(config) {
+function withExitGuardsReleaseSigning(config) {
   return withAppBuildGradle(config, (cfg) => {
     let contents = cfg.modResults.contents;
 
-    if (!contents.includes('exitguardRelease')) {
+    if (!contents.includes('exitguardsRelease')) {
       const signingBlock = `
-        exitguardRelease {
-            def keystorePath = findProperty("EXITGUARD_KEYSTORE_PATH") ?: System.getenv("EXITGUARD_KEYSTORE_PATH")
+        exitguardsRelease {
+            def keystorePath = findProperty("EXITGUARDS_KEYSTORE_PATH") ?: System.getenv("EXITGUARDS_KEYSTORE_PATH")
             if (keystorePath) {
                 storeFile file(keystorePath)
-                storePassword findProperty("EXITGUARD_KEYSTORE_PASSWORD") ?: System.getenv("EXITGUARD_KEYSTORE_PASSWORD")
-                keyAlias findProperty("EXITGUARD_KEY_ALIAS") ?: System.getenv("EXITGUARD_KEY_ALIAS") ?: "exitguard"
-                keyPassword findProperty("EXITGUARD_KEY_PASSWORD") ?: System.getenv("EXITGUARD_KEY_PASSWORD")
+                storePassword findProperty("EXITGUARDS_KEYSTORE_PASSWORD") ?: System.getenv("EXITGUARDS_KEYSTORE_PASSWORD")
+                keyAlias findProperty("EXITGUARDS_KEY_ALIAS") ?: System.getenv("EXITGUARDS_KEY_ALIAS") ?: "exitguards"
+                keyPassword findProperty("EXITGUARDS_KEY_PASSWORD") ?: System.getenv("EXITGUARDS_KEY_PASSWORD")
             }
         }`;
 
@@ -120,17 +120,17 @@ function withExitGuardReleaseSigning(config) {
 
     contents = contents.replace(
       /(release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/,
-      `$1signingConfig ((findProperty("EXITGUARD_KEYSTORE_PATH") ?: System.getenv("EXITGUARD_KEYSTORE_PATH")) ? signingConfigs.exitguardRelease : signingConfigs.debug)`
+      `$1signingConfig ((findProperty("EXITGUARDS_KEYSTORE_PATH") ?: System.getenv("EXITGUARDS_KEYSTORE_PATH")) ? signingConfigs.exitguardsRelease : signingConfigs.debug)`
     );
 
-    if (!contents.includes('EXITGUARD_ALLOW_DEBUG_SIGNING')) {
+    if (!contents.includes('EXITGUARDS_ALLOW_DEBUG_SIGNING')) {
       const guardBlock = `
 gradle.taskGraph.whenReady { taskGraph ->
     def buildingRelease = taskGraph.allTasks.any { it.name.toLowerCase().contains("release") }
-    def hasReleaseKeystore = (findProperty("EXITGUARD_KEYSTORE_PATH") ?: System.getenv("EXITGUARD_KEYSTORE_PATH")) != null
-    def allowDebugFallback = (findProperty("EXITGUARD_ALLOW_DEBUG_SIGNING") ?: System.getenv("EXITGUARD_ALLOW_DEBUG_SIGNING")) == "true"
+    def hasReleaseKeystore = (findProperty("EXITGUARDS_KEYSTORE_PATH") ?: System.getenv("EXITGUARDS_KEYSTORE_PATH")) != null
+    def allowDebugFallback = (findProperty("EXITGUARDS_ALLOW_DEBUG_SIGNING") ?: System.getenv("EXITGUARDS_ALLOW_DEBUG_SIGNING")) == "true"
     if (buildingRelease && !hasReleaseKeystore && !allowDebugFallback) {
-        throw new GradleException("EXITGUARD_KEYSTORE_PATH must be set for release builds (or pass EXITGUARD_ALLOW_DEBUG_SIGNING=true for local emulator testing only).")
+        throw new GradleException("EXITGUARDS_KEYSTORE_PATH must be set for release builds (or pass EXITGUARDS_ALLOW_DEBUG_SIGNING=true for local emulator testing only).")
     }
 }
 `;
@@ -142,7 +142,7 @@ gradle.taskGraph.whenReady { taskGraph ->
   });
 }
 
-function withExitGuardProguardRules(config) {
+function withExitGuardsProguardRules(config) {
   return withDangerousMod(config, [
     'android',
     async (cfg) => {
@@ -153,7 +153,7 @@ function withExitGuardProguardRules(config) {
       if (fs.existsSync(proguardPath)) {
         let rules = fs.readFileSync(proguardPath, 'utf8');
         const keepBlock =
-          '\n# ExitGuard MWA / Seeker Connect keep rules\n-keep class com.solana.mobilewalletadapter.** { *; }\n-keep class com.solanamobile.** { *; }\n';
+          '\n# ExitGuards MWA / Seeker Connect keep rules\n-keep class com.solana.mobilewalletadapter.** { *; }\n-keep class com.solanamobile.** { *; }\n';
         if (!rules.includes('com.solanamobile.**')) {
           rules += keepBlock;
           fs.writeFileSync(proguardPath, rules, 'utf8');
@@ -164,10 +164,10 @@ function withExitGuardProguardRules(config) {
   ]);
 }
 
-module.exports = function withExitGuardAndroid(config) {
-  config = withExitGuardNetworkSecurity(config);
-  config = withExitGuardArchitectures(config);
-  config = withExitGuardReleaseSigning(config);
-  config = withExitGuardProguardRules(config);
+module.exports = function withExitGuardsAndroid(config) {
+  config = withExitGuardsNetworkSecurity(config);
+  config = withExitGuardsArchitectures(config);
+  config = withExitGuardsReleaseSigning(config);
+  config = withExitGuardsProguardRules(config);
   return config;
 };

@@ -1,8 +1,8 @@
 {
-  "name": "exitguard-backend",
+  "name": "exitguards-backend",
   "version": "0.1.0",
   "private": true,
-  "description": "ExitGuard backend API: CoinGecko reserve poller, Jupiter swap builder, Solana RPC verification, and FCM push alerts",
+  "description": "ExitGuards backend API: CoinGecko reserve poller, Jupiter swap builder, Solana RPC verification, and FCM push alerts",
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",

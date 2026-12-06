@@ -76,7 +76,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     demoWalletPubkey:
       process.env.DEMO_WALLET_PUBKEY?.trim() || DEFAULT_DEMO_WALLET_PUBKEY,
     sqlitePath:
-      process.env.SQLITE_PATH || path.resolve(process.cwd(), 'exitguard.db'),
+      process.env.SQLITE_PATH || path.resolve(process.cwd(), 'exitguards.db'),
     topHoldingsLimit: 18,
     quoteTtlMs: 45_000,
     pollIntervalMs: Number(process.env.POLL_INTERVAL_MS || 60_000),

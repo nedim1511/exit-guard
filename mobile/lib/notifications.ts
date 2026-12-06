@@ -1,7 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
-export const EXITGUARD_ALERT_CHANNEL_ID = 'exitguard-alerts';
+export const EXITGUARDS_ALERT_CHANNEL_ID = 'exitguards-alerts';
 
 export type NotificationPermissionState = 'unknown' | 'granted' | 'denied';
 
@@ -36,8 +36,8 @@ export function configureForegroundNotifications(): void {
  */
 export async function ensureNotificationChannel(): Promise<void> {
   if (Platform.OS !== 'android') return;
-  await Notifications.setNotificationChannelAsync(EXITGUARD_ALERT_CHANNEL_ID, {
-    name: 'ExitGuard Reserve Alerts',
+  await Notifications.setNotificationChannelAsync(EXITGUARDS_ALERT_CHANNEL_ID, {
+    name: 'ExitGuards Reserve Alerts',
     importance: Notifications.AndroidImportance.MAX,
     vibrationPattern: [0, 250, 250, 250],
     lightColor: '#34D399',
@@ -121,11 +121,11 @@ export async function scheduleLocalTestAlert(params: {
 
   return Notifications.scheduleNotificationAsync({
     content: {
-      title: `Test Alert: ${label} pool reserve`,
+      title: `ExitGuards Test Alert: ${label} pool reserve`,
       body: 'Simulated -20% alert. Tap to open holding & fetch a fresh Jupiter quote.',
       data: {
         mint: params.mint,
-        url: `exitguard://holding/${params.mint}${qs ? `?${qs}` : ''}`,
+        url: `exitguards://holding/${params.mint}${qs ? `?${qs}` : ''}`,
         isDemo: params.isDemo ? '1' : '0',
         wallet: params.wallet || '',
         isTestAlert: 'true',
@@ -134,7 +134,7 @@ export async function scheduleLocalTestAlert(params: {
     },
     trigger:
       Platform.OS === 'android'
-        ? { channelId: EXITGUARD_ALERT_CHANNEL_ID, seconds: 1 }
+        ? { channelId: EXITGUARDS_ALERT_CHANNEL_ID, seconds: 1 }
         : null,
   });
 }
@@ -167,7 +167,7 @@ export function extractDeepLinkTargetFromData(
 
 export function extractDeepLinkMintFromUrl(url: string | null | undefined): string | null {
   if (!url) return null;
-  const match = url.match(/exitguard:\/\/holding\/([1-9A-HJ-NP-Za-km-z]{32,44})/i);
+  const match = url.match(/exitguards:\/\/holding\/([1-9A-HJ-NP-Za-km-z]{32,44})/i);
   if (match && BASE58_MINT_RE.test(match[1])) {
     return match[1];
   }

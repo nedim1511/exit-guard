@@ -1,5 +1,5 @@
 import type { AppConfig } from '../config';
-import type { ExitGuardStore } from '../db';
+import type { ExitGuardsStore } from '../db';
 import { CoinGeckoService } from './coingecko';
 import { PushService } from './push';
 import type { ScannerService } from './scanner';
@@ -21,7 +21,7 @@ export class ReservePollerService {
 
   constructor(
     private readonly config: AppConfig,
-    private readonly store: ExitGuardStore,
+    private readonly store: ExitGuardsStore,
     private readonly coingecko: CoinGeckoService,
     private readonly push: PushService,
     private readonly scanner: ScannerService
@@ -176,13 +176,13 @@ export class ReservePollerService {
           const pushResult = watch.push_token
             ? await this.push.sendAlert({
                 pushToken: watch.push_token,
-                title: `ExitGuard Alert: ${poolLabel}`,
+                title: `ExitGuards Alert: ${poolLabel}`,
                 body: `This pool's USD reserve fell ${roundedDrop}% since ${baselineLabel}.`,
                 data: {
                   mint: watch.mint,
                   poolAddress,
                   dropPct: String(roundedDrop),
-                  url: `exitguard://holding/${watch.mint}`,
+                  url: `exitguards://holding/${watch.mint}`,
                 },
               })
             : {

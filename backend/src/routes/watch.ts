@@ -2,7 +2,7 @@ import { PublicKey } from '@solana/web3.js';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import type { AppConfig } from '../config';
-import type { ExitGuardStore } from '../db';
+import type { ExitGuardsStore } from '../db';
 import type { PushService } from '../services/push';
 import type { ScannerService } from '../services/scanner';
 
@@ -35,7 +35,7 @@ function extractSessionToken(req: Request, bodyToken?: string): string | null {
 
 export function createWatchRouter(deps: {
   config: AppConfig;
-  store: ExitGuardStore;
+  store: ExitGuardsStore;
   scanner: ScannerService;
   push: PushService;
 }) {
@@ -274,11 +274,11 @@ export function createWatchRouter(deps: {
 
     const result = await deps.push.sendAlert({
       pushToken,
-      title: 'Test Alert: ExitGuard Push Active',
+      title: 'Test Alert: ExitGuards Push Active',
       body: 'Tap to open holding details and fetch a fresh Jupiter quote.',
       data: {
         mint: targetMint,
-        url: `exitguard://holding/${targetMint}`,
+        url: `exitguards://holding/${targetMint}`,
         isTestAlert: 'true',
       },
     });

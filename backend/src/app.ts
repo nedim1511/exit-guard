@@ -1,7 +1,7 @@
 import cors from 'cors';
 import express from 'express';
 import { loadConfig, type AppConfig } from './config';
-import { createDatabase, ExitGuardStore } from './db';
+import { createDatabase, ExitGuardsStore } from './db';
 import { createAuthRouter } from './routes/auth';
 import { createHealthRouter } from './routes/health';
 import { createScanRouter } from './routes/scan';
@@ -18,7 +18,7 @@ import { createIpRateLimiter } from './utils/rateLimit';
 export interface AppContext {
   app: express.Express;
   config: AppConfig;
-  store: ExitGuardStore;
+  store: ExitGuardsStore;
   poller: ReservePollerService;
   coingecko: CoinGeckoService;
   jupiter: JupiterService;
@@ -36,7 +36,7 @@ export function createApp(overrides: {
 } = {}): AppContext {
   const config = loadConfig(overrides.config);
   const db = createDatabase(config.sqlitePath);
-  const store = new ExitGuardStore(db);
+  const store = new ExitGuardsStore(db);
 
   const solana = overrides.solana ?? new SolanaService(config.solanaRpcUrl);
   const coingecko =

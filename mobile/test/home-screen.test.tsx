@@ -39,7 +39,7 @@ vi.mock('@/components/seeker-wallet-provider', () => ({
   useSeekerWallet: () => walletMock.current,
 }));
 
-const exitGuardMock = vi.hoisted(() => ({
+const exitGuardsMock = vi.hoisted(() => ({
   current: {
     apiBaseUrl: 'http://10.0.2.2:3101',
     setApiBaseUrl: vi.fn(),
@@ -60,8 +60,8 @@ const exitGuardMock = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('@/components/exitguard-provider', () => ({
-  useExitGuard: () => exitGuardMock.current,
+vi.mock('@/components/exitguards-provider', () => ({
+  useExitGuards: () => exitGuardsMock.current,
 }));
 
 const DEMO_SCAN_RESPONSE = vi.hoisted(() => ({
@@ -118,7 +118,7 @@ const DEMO_SCAN_RESPONSE = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/api', () => ({
-  fetchHealth: vi.fn().mockResolvedValue({ ok: true, service: 'exitguard-backend' }),
+  fetchHealth: vi.fn().mockResolvedValue({ ok: true, service: 'exitguards-backend' }),
   fetchDemoScan: vi.fn().mockResolvedValue(DEMO_SCAN_RESPONSE),
   fetchWalletScan: vi.fn().mockResolvedValue({
     ...DEMO_SCAN_RESPONSE,
@@ -133,8 +133,8 @@ describe('HomeScreen', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     walletMock.current.account = undefined;
-    exitGuardMock.current.demoMode = true;
-    exitGuardMock.current.isSessionVerified = false;
+    exitGuardsMock.current.demoMode = true;
+    exitGuardsMock.current.isSessionVerified = false;
   });
 
   it('renders all 3 exit-truth numbers, CoinGecko attribution, and forwards demo context on local test alert', async () => {
@@ -148,7 +148,7 @@ describe('HomeScreen', () => {
     expect(screen.getByText(/Market & pool data provided by/)).toBeTruthy();
 
     await fireEvent.press(screen.getByText('Send Test Alert (Local)'));
-    expect(exitGuardMock.current.triggerLocalTestAlert).toHaveBeenCalledWith({
+    expect(exitGuardsMock.current.triggerLocalTestAlert).toHaveBeenCalledWith({
       mint: '5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupump',
       symbol: 'Blep',
       isDemo: true,
@@ -158,13 +158,13 @@ describe('HomeScreen', () => {
 
   it('shows Sign Session (0 SOL Fee) when wallet is connected', async () => {
     walletMock.current.account = { address: TEST_ADDRESS, label: 'Test Wallet' };
-    exitGuardMock.current.demoMode = false;
+    exitGuardsMock.current.demoMode = false;
 
     const screen = await renderWithProviders(<HomeScreen />);
     const signBtn = await screen.findByText('Sign Session (0 SOL Fee)');
     expect(signBtn).toBeTruthy();
 
     await fireEvent.press(signBtn);
-    expect(exitGuardMock.current.signSession).toHaveBeenCalledOnce();
+    expect(exitGuardsMock.current.signSession).toHaveBeenCalledOnce();
   });
 });

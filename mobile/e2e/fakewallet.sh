@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# End-to-end smoke test for ExitGuard against MWA FakeWallet on an Android emulator/device.
+# End-to-end smoke test for ExitGuards against MWA FakeWallet on an Android emulator/device.
 # Prerequisites:
-#   1. ExitGuard backend running on localhost:3101 (`adb reverse tcp:3101 tcp:3101`)
-#   2. ExitGuard APK installed (`app.exitguard.mobile`)
+#   1. ExitGuards backend running on localhost:3101 (`adb reverse tcp:3101 tcp:3101`)
+#   2. ExitGuards APK installed (`com.exitguards.app`)
 #   3. FakeWallet installed (`com.solana.mobilewalletadapter.fakewallet`)
 
-APP_PKG="app.exitguard.mobile"
+APP_PKG="com.exitguards.app"
 FAKEWALLET_PKG="com.solana.mobilewalletadapter.fakewallet"
 SAMPLE_MINT="5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupump"
-SNAP="/tmp/exitguard-e2e-ui.xml"
+SNAP="/tmp/exitguards-e2e-ui.xml"
 
 PASS=0
 FAIL=0
@@ -52,7 +52,7 @@ wait_for() {
   return 1
 }
 
-echo "=== ExitGuard FakeWallet E2E ==="
+echo "=== ExitGuards FakeWallet E2E ==="
 adb shell pm list packages | grep -q "$APP_PKG" || { echo "Install $APP_PKG first"; exit 1; }
 adb shell pm list packages | grep -q "$FAKEWALLET_PKG" || { echo "Install $FAKEWALLET_PKG first"; exit 1; }
 adb reverse tcp:3101 tcp:3101 >/dev/null
@@ -112,7 +112,7 @@ fi
 
 # 5. Cold-start URI deep link after force-stop
 adb shell am force-stop "$APP_PKG"
-adb shell am start -W -a android.intent.action.VIEW -d "exitguard://holding/${SAMPLE_MINT}" "$APP_PKG" >/dev/null
+adb shell am start -W -a android.intent.action.VIEW -d "exitguards://holding/${SAMPLE_MINT}" "$APP_PKG" >/dev/null
 if wait_for "Exit Truth" 15 && has_text "Pinned Pool Reserve Watch"; then
   ok "cold-start deep link opened holding screen with pinned pool data"
 else

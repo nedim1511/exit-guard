@@ -196,7 +196,7 @@ export function createDatabase(dbPath: string): Database.Database {
   return db;
 }
 
-export class ExitGuardStore {
+export class ExitGuardsStore {
   constructor(public readonly db: Database.Database) {}
 
   /**

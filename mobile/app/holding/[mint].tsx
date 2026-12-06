@@ -6,7 +6,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { CoinGeckoAttribution } from '@/components/coingecko-attribution'
-import { useExitGuard } from '@/components/exitguard-provider'
+import { useExitGuards } from '@/components/exitguards-provider'
 import { useSeekerWallet } from '@/components/seeker-wallet-provider'
 import { ApiError, buildSwapTx, fetchHoldingDetail, registerWatch, removeWatch } from '@/lib/api'
 import {
@@ -110,7 +110,7 @@ export default function HoldingDetailScreen() {
   const queryClient = useQueryClient()
   const { account, connect, sendRawTransaction } = useSeekerWallet()
   const { apiBaseUrl, outputMint, setOutputMint, sessionToken, isSessionVerified, signSession, pushToken } =
-    useExitGuard()
+    useExitGuards()
 
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [reviewedQuote, setReviewedQuote] = useState<ReviewedConfirmQuote | null>(null)

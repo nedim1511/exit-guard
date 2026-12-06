@@ -1,7 +1,7 @@
 import { Keypair, PublicKey } from '@solana/web3.js';
 import { describe, expect, it, vi } from 'vitest';
 import { OUTPUT_TOKENS, loadConfig } from '../src/config';
-import { ExitGuardStore, createDatabase } from '../src/db';
+import { ExitGuardsStore, createDatabase } from '../src/db';
 import type { CoinGeckoService } from '../src/services/coingecko';
 import { ReservePollerService } from '../src/services/poller';
 import type { PushService } from '../src/services/push';
@@ -12,10 +12,10 @@ const MINT_BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
 const POOL_A = '5zpyutJu9ee6jFymDGoK7F6S5Kczqtc9FomP3ueKuyA9';
 const POOL_B = 'PoolBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
 
-describe('ExitGuard core services', () => {
+describe('ExitGuards core services', () => {
   it('poller skips null reserves, retries failed deliveries, and re-arms only on recovery', async () => {
     const db = createDatabase(':memory:');
-    const store = new ExitGuardStore(db);
+    const store = new ExitGuardsStore(db);
     const wallet = Keypair.generate().publicKey.toBase58();
     const nowIso = '2026-12-06T00:00:00.000Z';
 
@@ -124,7 +124,12 @@ describe('ExitGuard core services', () => {
     expect(store.getWatchesForWallet(wallet)[0].alert_active).toBe(1);
     expect(sendAlert).toHaveBeenLastCalledWith(
       expect.objectContaining({
+        title: 'ExitGuards Alert: BONK / SOL',
         body: expect.stringContaining('2026-12-06 00:00 UTC'),
+        data: expect.objectContaining({
+          mint: MINT_BONK,
+          url: `exitguards://holding/${MINT_BONK}`,
+        }),
       })
     );
 
@@ -156,7 +161,7 @@ describe('ExitGuard core services', () => {
 
   it('prevents an in-flight poll of pool A from undoing a mint repin to pool B', async () => {
     const db = createDatabase(':memory:');
-    const store = new ExitGuardStore(db);
+    const store = new ExitGuardsStore(db);
     const wallet = Keypair.generate().publicKey.toBase58();
 
     store.pinMintPool({

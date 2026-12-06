@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "ExitGuard",
-    "slug": "exitguard",
+    "name": "ExitGuards",
+    "slug": "exitguards",
     "version": "0.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "exitguard",
+    "scheme": "exitguards",
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true
@@ -19,7 +19,7 @@
       },
       "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
       "predictiveBackGestureEnabled": true,
-      "package": "app.exitguard.mobile"
+      "package": "com.exitguards.app"
     },
     "web": {
       "output": "static",

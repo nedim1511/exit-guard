@@ -3,7 +3,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import React, { useEffect, useRef, useState } from 'react'
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
-import { useExitGuard } from '@/components/exitguard-provider'
+import { useExitGuards } from '@/components/exitguards-provider'
 import { verifySwapReceipt } from '@/lib/api'
 import { formatExactRawTokenAmount, formatShortAddress, formatTokenAmount } from '@/lib/format'
 import type { OutputMintSymbol } from '@/lib/types'
@@ -24,7 +24,7 @@ export default function ReceiptScreen() {
     txMessageHash?: string
   }>()
   const router = useRouter()
-  const { apiBaseUrl } = useExitGuard()
+  const { apiBaseUrl } = useExitGuards()
 
   const signature = Array.isArray(params.signature) ? params.signature[0] : params.signature || ''
   const walletPubkey = Array.isArray(params.walletPubkey) ? params.walletPubkey[0] : params.walletPubkey || ''
@@ -111,7 +111,7 @@ export default function ReceiptScreen() {
               {!timedOutPending ? <NeuProgressBar progress={pollProgress} color={Palette.accent} /> : null}
 
               <Text style={Typography.body}>
-                ExitGuard only reports success after verifying confirmed Solana RPC status and recipient {outputMint}{' '}
+                ExitGuards only reports success after verifying confirmed Solana RPC status and recipient {outputMint}{' '}
                 post-balance delta.
               </Text>
 

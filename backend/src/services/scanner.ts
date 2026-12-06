@@ -1,7 +1,7 @@
 import { PublicKey } from '@solana/web3.js';
 import type { AppConfig, OutputMintSymbol, OutputTokenSpec } from '../config';
 import { resolveOutputToken } from '../config';
-import type { DeviceWatchRow, ExitGuardStore } from '../db';
+import type { DeviceWatchRow, ExitGuardsStore } from '../db';
 import type {
   PinnedPoolSummary,
   ScannedHolding,
@@ -61,7 +61,7 @@ export class ScannerService {
 
   constructor(
     private readonly config: AppConfig,
-    private readonly store: ExitGuardStore,
+    private readonly store: ExitGuardsStore,
     private readonly solana: SolanaService,
     private readonly coingecko: CoinGeckoService,
     private readonly jupiter: JupiterService

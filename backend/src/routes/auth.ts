@@ -4,7 +4,7 @@ import bs58 from 'bs58';
 import { Router } from 'express';
 import nacl from 'tweetnacl';
 import { z } from 'zod';
-import type { ExitGuardStore } from '../db';
+import type { ExitGuardsStore } from '../db';
 
 const challengeSchema = z.object({
   walletPubkey: z.string().min(32).max(64),
@@ -44,7 +44,7 @@ export function verifySolanaMessageSignature(params: {
   return false;
 }
 
-export function createAuthRouter(store: ExitGuardStore) {
+export function createAuthRouter(store: ExitGuardsStore) {
   const router = Router();
 
   router.post('/challenge', (req, res) => {
@@ -66,7 +66,7 @@ export function createAuthRouter(store: ExitGuardStore) {
     const issuedAt = new Date().toISOString();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
     const message = [
-      'ExitGuard Session Verification',
+      'ExitGuards Session Verification',
       `Wallet: ${walletPubkey}`,
       `Nonce: ${nonce}`,
       `Issued At: ${issuedAt}`,

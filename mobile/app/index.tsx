@@ -5,7 +5,7 @@ import React, { useEffect, useState } from 'react'
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { CoinGeckoAttribution } from '@/components/coingecko-attribution'
-import { useExitGuard } from '@/components/exitguard-provider'
+import { useExitGuards } from '@/components/exitguards-provider'
 import { useSeekerWallet } from '@/components/seeker-wallet-provider'
 import { AppConfig, SAMPLE_DEEP_LINK_MINT, SAMPLE_DEMO_WALLET } from '@/constants/app-config'
 import { fetchDemoScan, fetchHealth, fetchWalletScan } from '@/lib/api'
@@ -117,7 +117,7 @@ export default function HomeScreen() {
     pushToken,
     triggerLocalTestAlert,
     triggerRemoteTestAlert,
-  } = useExitGuard()
+  } = useExitGuards()
 
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [actionMsg, setActionMsg] = useState<string | null>(null)
@@ -246,7 +246,7 @@ export default function HomeScreen() {
         {/* Top Bar */}
         <View style={styles.headerRow}>
           <View style={styles.headerTitleWrap}>
-            <Text style={Typography.display}>ExitGuard</Text>
+            <Text style={Typography.display}>ExitGuards</Text>
             <Text style={Typography.caption}>Position-Sized Exit Truth on Solana</Text>
           </View>
           <Pressable
@@ -275,7 +275,7 @@ export default function HomeScreen() {
                 onChangeText={setDraftApiUrl}
                 autoCapitalize="none"
                 autoCorrect={false}
-                placeholder="https://api.example.com"
+                placeholder="https://api.exitguards.com"
               />
               <View style={styles.presetRow}>
                 {AppConfig.apiPresets.map((preset) => (

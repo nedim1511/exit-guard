@@ -1,6 +1,6 @@
-# ExitGuard Design System
+# ExitGuards Design System
 
-ExitGuard is a calm, minimal, high-trust Android financial instrument for inspecting real full-position exit truth on Solana. Every visual decision serves clarity under pressure: one focal point per screen, one primary action, high-contrast tabular numbers, and restrained dark neumorphism.
+ExitGuards is a calm, minimal, high-trust Android financial instrument for inspecting real full-position exit truth on Solana. Every visual decision serves clarity under pressure: one focal point per screen, one primary action, high-contrast tabular numbers, and restrained dark neumorphism.
 
 ## Stack & Native Implementation
 

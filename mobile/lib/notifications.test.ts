@@ -22,7 +22,7 @@ vi.mock('expo-notifications', () => ({
 }));
 
 import {
-  EXITGUARD_ALERT_CHANNEL_ID,
+  EXITGUARDS_ALERT_CHANNEL_ID,
   extractDeepLinkMintFromData,
   extractDeepLinkMintFromUrl,
   extractDeepLinkTargetFromData,
@@ -61,8 +61,8 @@ describe('Notifications & deep-link handling', () => {
     const res = await initializeNotificationsAndPushToken();
     expect(callOrder).toEqual(['channel', 'getPermissions', 'requestPermissions', 'getToken']);
     expect(notifMocks.setNotificationChannelAsync).toHaveBeenCalledWith(
-      EXITGUARD_ALERT_CHANNEL_ID,
-      expect.objectContaining({ importance: 5 })
+      EXITGUARDS_ALERT_CHANNEL_ID,
+      expect.objectContaining({ name: 'ExitGuards Reserve Alerts', importance: 5 })
     );
     expect(res.permission).toBe('granted');
     expect(res.pushToken).toBe('fcm-token-123');
@@ -97,6 +97,7 @@ describe('Notifications & deep-link handling', () => {
         content: expect.objectContaining({
           data: expect.objectContaining({
             mint: VALID_MINT,
+            url: `exitguards://holding/${VALID_MINT}?isDemo=1&wallet=${DEMO_WALLET}`,
             isDemo: '1',
             wallet: DEMO_WALLET,
             isTestAlert: 'true',
@@ -121,14 +122,14 @@ describe('Notifications & deep-link handling', () => {
 
     expect(
       extractDeepLinkMintFromData({
-        url: `exitguard://holding/${VALID_MINT}`,
+        url: `exitguards://holding/${VALID_MINT}`,
       })
     ).toBe(VALID_MINT);
 
-    expect(extractDeepLinkMintFromUrl(`exitguard://holding/${VALID_MINT}`)).toBe(
+    expect(extractDeepLinkMintFromUrl(`exitguards://holding/${VALID_MINT}`)).toBe(
       VALID_MINT
     );
-    expect(extractDeepLinkMintFromUrl('exitguard://holding/not-a-valid-mint')).toBeNull();
+    expect(extractDeepLinkMintFromUrl('exitguards://holding/not-a-valid-mint')).toBeNull();
     expect(extractDeepLinkMintFromData({ mint: 'bad' })).toBeNull();
   });
 });

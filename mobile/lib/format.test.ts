@@ -7,7 +7,7 @@ import {
   formatUsd,
 } from '@/lib/format';
 
-describe('ExitGuard format helpers', () => {
+describe('ExitGuards format helpers', () => {
   it('formats USD amounts clearly across magnitudes', () => {
     expect(formatUsd(null)).toBe('—');
     expect(formatUsd(1234.5)).toBe('$1,234.50');

@@ -3,11 +3,11 @@ import { createApp } from './app';
 const { app, config, poller } = createApp();
 
 const server = app.listen(config.port, () => {
-  console.log(`[exitguard-backend] listening on port ${config.port}`);
+  console.log(`[exitguards-backend] listening on port ${config.port}`);
   if (config.enablePoller) {
     poller.start();
     console.log(
-      `[exitguard-backend] reserve poller active (interval=${config.pollIntervalMs}ms, demoWallet=${config.demoWalletPubkey})`
+      `[exitguards-backend] reserve poller active (interval=${config.pollIntervalMs}ms, demoWallet=${config.demoWalletPubkey})`
     );
   }
 });

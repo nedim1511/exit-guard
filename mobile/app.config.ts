@@ -7,16 +7,16 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const hasGoogleServices = fs.existsSync(googleServicesPath);
 
   const plugins = [...(config.plugins ?? [])];
-  plugins.push('./plugins/withExitGuardAndroid');
+  plugins.push('./plugins/withExitGuardsAndroid');
 
   return {
     ...config,
-    name: config.name || 'ExitGuard',
-    slug: config.slug || 'exitguard',
-    scheme: 'exitguard',
+    name: config.name || 'ExitGuards',
+    slug: config.slug || 'exitguards',
+    scheme: 'exitguards',
     android: {
       ...config.android,
-      package: 'app.exitguard.mobile',
+      package: 'com.exitguards.app',
       permissions: ['android.permission.POST_NOTIFICATIONS'],
       ...(hasGoogleServices ? { googleServicesFile: './google-services.json' } : {}),
     },

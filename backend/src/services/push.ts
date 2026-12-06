@@ -42,14 +42,14 @@ export class PushService {
     try {
       const raw = fs.readFileSync(resolved, 'utf8');
       const serviceAccount = JSON.parse(raw) as admin.ServiceAccount;
-      const existing = admin.apps.find((app) => app?.name === 'exitguard-fcm');
+      const existing = admin.apps.find((app) => app?.name === 'exitguards-fcm');
       this.fcmApp =
         existing ??
         admin.initializeApp(
           {
             credential: admin.credential.cert(serviceAccount),
           },
-          'exitguard-fcm'
+          'exitguards-fcm'
         );
       this.initError = null;
     } catch (err) {
@@ -101,7 +101,7 @@ export class PushService {
         android: {
           priority: 'high',
           notification: {
-            channelId: 'exitguard-alerts',
+            channelId: 'exitguards-alerts',
             sound: 'default',
           },
         },
@@ -133,7 +133,7 @@ export class PushService {
           title: payload.title,
           body: payload.body,
           data: payload.data,
-          channelId: 'exitguard-alerts',
+          channelId: 'exitguards-alerts',
           priority: 'high',
         }),
       });

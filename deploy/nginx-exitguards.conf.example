@@ -1,18 +1,18 @@
-# Example Nginx HTTPS reverse proxy for ExitGuard backend (port 3101)
-# Issue TLS certs with: sudo certbot --nginx -d api.exitguard.yourdomain.com
+# Example Nginx HTTPS reverse proxy for ExitGuards backend (port 3101)
+# Issue TLS certs with: sudo certbot --nginx -d api.exitguards.com
 
 server {
     listen 80;
-    server_name api.exitguard.yourdomain.com;
+    server_name api.exitguards.com;
     return 301 https://$host$request_uri;
 }
 
 server {
     listen 443 ssl http2;
-    server_name api.exitguard.yourdomain.com;
+    server_name api.exitguards.com;
 
-    ssl_certificate /etc/letsencrypt/live/api.exitguard.yourdomain.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/api.exitguard.yourdomain.com/privkey.pem;
+    ssl_certificate /etc/letsencrypt/live/api.exitguards.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/api.exitguards.com/privkey.pem;
 
     location / {
         proxy_pass http://127.0.0.1:3101;
