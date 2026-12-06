@@ -1,20 +1,24 @@
-import React from 'react';
-import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import React from 'react'
+import { Linking, Pressable, StyleSheet, Text } from 'react-native'
+import { NeuIcon, triggerLightHaptic } from '@/theme/neu'
+import { Palette, Spacing, TouchTarget, Typography } from '@/theme/tokens'
 
 export function CoinGeckoAttribution({ compact = false }: { compact?: boolean }) {
   return (
     <Pressable
-      onPress={() => void Linking.openURL('https://www.coingecko.com')}
-      style={[styles.container, compact && styles.compact]}
+      onPress={() => {
+        triggerLightHaptic()
+        void Linking.openURL('https://www.coingecko.com')
+      }}
+      style={({ pressed }) => [styles.container, compact && styles.compact, pressed && styles.pressed]}
       accessibilityRole="link"
     >
-      <View style={styles.dot} />
-      <Text style={styles.text}>
-        Market &amp; pool data provided by{' '}
-        <Text style={styles.brand}>CoinGecko</Text>
+      <Text style={[Typography.caption, styles.text]}>
+        Market &amp; pool data provided by <Text style={styles.brand}>CoinGecko</Text>
       </Text>
+      <NeuIcon name="external" color={Palette.textMuted} size={11} />
     </Pressable>
-  );
+  )
 }
 
 const styles = StyleSheet.create({
@@ -22,31 +26,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-    backgroundColor: '#111A2E',
-    borderWidth: 1,
-    borderColor: '#1E2D4A',
+    gap: Spacing.xs,
+    minHeight: TouchTarget.minHeight,
+    paddingHorizontal: Spacing.md,
   },
   compact: {
-    paddingVertical: 6,
-    paddingHorizontal: 10,
+    minHeight: TouchTarget.minHeight,
   },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#8DC63F',
+  pressed: {
+    opacity: 0.7,
   },
   text: {
-    color: '#9FB0CE',
-    fontSize: 12,
+    color: Palette.textMuted,
   },
   brand: {
-    color: '#A7E85A',
-    fontWeight: '700',
-    textDecorationLine: 'underline',
+    color: Palette.textSecondary,
+    fontWeight: '600',
   },
-});
+})
