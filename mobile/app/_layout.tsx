@@ -1,15 +1,80 @@
-import { Stack } from 'expo-router'
-import { StatusBar } from 'expo-status-bar'
-import 'react-native-reanimated'
-import { AppProviders } from '@/components/app-providers'
+import * as Notifications from 'expo-notifications';
+import { Stack, useRootNavigationState, useRouter } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import React, { useEffect, useRef } from 'react';
+import 'react-native-reanimated';
+import { AppProviders } from '@/components/app-providers';
+import {
+  configureForegroundNotifications,
+  extractDeepLinkMintFromData,
+} from '@/lib/notifications';
+
+configureForegroundNotifications();
+
+function NotificationDeepLinkListener() {
+  const router = useRouter();
+  const rootNavState = useRootNavigationState();
+  const handledIds = useRef(new Set<string>());
+
+  useEffect(() => {
+    if (!rootNavState?.key) return;
+
+    const handleResponse = (response: Notifications.NotificationResponse | null) => {
+      if (!response) return;
+      const id = response.notification.request.identifier;
+      if (handledIds.current.has(id)) return;
+
+      const data = response.notification.request.content.data as
+        | Record<string, unknown>
+        | undefined;
+      const mint = extractDeepLinkMintFromData(data);
+      if (!mint) return;
+
+      handledIds.current.add(id);
+      router.push(`/holding/${mint}`);
+    };
+
+    // Cold-start notification tap (app launched from killed state)
+    void Notifications.getLastNotificationResponseAsync().then((response) => {
+      handleResponse(response);
+    });
+
+    // Foreground or background notification tap
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      handleResponse(response);
+    });
+
+    return () => {
+      sub.remove();
+    };
+  }, [rootNavState?.key, router]);
+
+  return null;
+}
 
 export default function RootLayout() {
   return (
     <AppProviders>
-      <Stack>
+      <NotificationDeepLinkListener />
+      <Stack
+        screenOptions={{
+          headerStyle: { backgroundColor: '#0B1220' },
+          headerTintColor: '#F3F6FC',
+          headerTitleStyle: { fontWeight: '700' },
+          contentStyle: { backgroundColor: '#070C17' },
+        }}
+      >
         <Stack.Screen name="index" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="holding/[mint]"
+          options={{ title: 'Exit Truth', headerBackTitle: 'Back' }}
+        />
+        <Stack.Screen
+          name="receipt/[signature]"
+          options={{ title: 'Verified Exit Receipt', headerBackTitle: 'Back' }}
+        />
       </Stack>
-      <StatusBar style="auto" />
+      <StatusBar style="light" />
     </AppProviders>
-  )
+  );
 }

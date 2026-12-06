@@ -1,0 +1,149 @@
+import * as Notifications from 'expo-notifications';
+import { Platform } from 'react-native';
+
+export const EXITGUARD_ALERT_CHANNEL_ID = 'exitguard-alerts';
+
+export type NotificationPermissionState = 'unknown' | 'granted' | 'denied';
+
+export interface PushSetupResult {
+  permission: NotificationPermissionState;
+  pushToken: string | null;
+  statusMessage: string;
+}
+
+const BASE58_MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+export function configureForegroundNotifications(): void {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+      shouldShowBanner: true,
+      shouldShowList: true,
+    }),
+  });
+}
+
+/**
+ * Always create the Android notification channel BEFORE requesting permissions
+ * or fetching push tokens so Android 13+ never drops or silences alerts.
+ */
+export async function ensureNotificationChannel(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  await Notifications.setNotificationChannelAsync(EXITGUARD_ALERT_CHANNEL_ID, {
+    name: 'ExitGuard Reserve Alerts',
+    importance: Notifications.AndroidImportance.MAX,
+    vibrationPattern: [0, 250, 250, 250],
+    lightColor: '#34D399',
+    sound: 'default',
+  });
+}
+
+export async function initializeNotificationsAndPushToken(): Promise<PushSetupResult> {
+  await ensureNotificationChannel();
+
+  const existing = await Notifications.getPermissionsAsync();
+  let finalStatus = existing.status;
+
+  if (finalStatus !== 'granted') {
+    const requested = await Notifications.requestPermissionsAsync();
+    finalStatus = requested.status;
+  }
+
+  if (finalStatus !== 'granted') {
+    return {
+      permission: 'denied',
+      pushToken: null,
+      statusMessage:
+        'Notification permission denied. Local and remote alerts are disabled until enabled in Android Settings.',
+    };
+  }
+
+  try {
+    const deviceToken = await Notifications.getDevicePushTokenAsync();
+    const tokenStr =
+      typeof deviceToken?.data === 'string' ? deviceToken.data : null;
+    if (tokenStr) {
+      return {
+        permission: 'granted',
+        pushToken: tokenStr,
+        statusMessage: 'Notifications granted & FCM device token ready.',
+      };
+    }
+    return {
+      permission: 'granted',
+      pushToken: null,
+      statusMessage:
+        'Local alerts ready. Remote FCM token unavailable on this device.',
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'FCM unavailable';
+    return {
+      permission: 'granted',
+      pushToken: null,
+      statusMessage: `Local alerts ready (FCM unavailable: ${msg.slice(0, 80)})`,
+    };
+  }
+}
+
+export async function scheduleLocalTestAlert(params: {
+  mint: string;
+  symbol?: string;
+}): Promise<string> {
+  await ensureNotificationChannel();
+
+  const existing = await Notifications.getPermissionsAsync();
+  let status = existing.status;
+  if (status !== 'granted') {
+    const req = await Notifications.requestPermissionsAsync();
+    status = req.status;
+  }
+
+  if (status !== 'granted') {
+    throw new Error(
+      'Notification permission denied. Enable notifications in Android Settings to test local alerts.'
+    );
+  }
+
+  const label = params.symbol || `${params.mint.slice(0, 4)}...${params.mint.slice(-4)}`;
+
+  return Notifications.scheduleNotificationAsync({
+    content: {
+      title: `Test Alert: ${label} pool reserve`,
+      body: 'Simulated -20% alert. Tap to open holding & fetch a fresh Jupiter quote.',
+      data: {
+        mint: params.mint,
+        url: `exitguard://holding/${params.mint}`,
+        isTestAlert: 'true',
+      },
+      sound: 'default',
+    },
+    trigger:
+      Platform.OS === 'android'
+        ? { channelId: EXITGUARD_ALERT_CHANNEL_ID, seconds: 1 }
+        : null,
+  });
+}
+
+export function extractDeepLinkMintFromData(
+  data: Record<string, unknown> | undefined | null
+): string | null {
+  if (!data) return null;
+
+  const rawMint = typeof data.mint === 'string' ? data.mint.trim() : '';
+  if (BASE58_MINT_RE.test(rawMint)) {
+    return rawMint;
+  }
+
+  const rawUrl = typeof data.url === 'string' ? data.url.trim() : '';
+  return extractDeepLinkMintFromUrl(rawUrl);
+}
+
+export function extractDeepLinkMintFromUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const match = url.match(/exitguard:\/\/holding\/([1-9A-HJ-NP-Za-km-z]{32,44})/i);
+  if (match && BASE58_MINT_RE.test(match[1])) {
+    return match[1];
+  }
+  return null;
+}

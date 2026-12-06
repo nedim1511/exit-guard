@@ -78,8 +78,9 @@ export function createSeekerWalletMock({
     },
     connect: vi.fn(() => Promise.resolve({ address: TEST_ADDRESS, label: 'Test Wallet' })),
     disconnect: vi.fn(),
-    identity: { name: 'mobile', uri: 'https://example.com' },
+    identity: { name: 'ExitGuard', uri: 'https://exitguard.app' },
     sendTransactions: vi.fn((_instructions: Instruction[]) => Promise.resolve('SignatureFromMockedWallet')),
+    sendRawTransaction: vi.fn((_txBytes: Uint8Array) => Promise.resolve('SignatureFromMockedWallet')),
     signIn: vi.fn(),
     signMessages: vi.fn((_message: Uint8Array) => Promise.resolve([])),
   }

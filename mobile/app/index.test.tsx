@@ -1,0 +1,164 @@
+import { fireEvent } from '@testing-library/react-native';
+import React from 'react';
+import { Pressable, Text } from 'react-native';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import HomeScreen from '@/app/index';
+import { renderWithProviders, TEST_ADDRESS } from '@/test/test-utils';
+
+const mockPush = vi.fn();
+vi.mock('expo-router', () => ({
+  useRouter: () => ({ push: mockPush }),
+}));
+
+vi.mock('@solana-mobile/seeker-connect-react-native', () => ({
+  SeekerConnectError: class extends Error {
+    code = 'wallet-error';
+  },
+  SeekerConnectButton: ({
+    onPress,
+    testID,
+  }: {
+    onPress?: () => void;
+    testID?: string;
+  }) => (
+    <Pressable onPress={onPress} testID={testID} accessibilityRole="button">
+      <Text>Connect with Seeker</Text>
+    </Pressable>
+  ),
+}));
+
+const walletMock = vi.hoisted(() => ({
+  current: {
+    account: undefined as { address: string; label: string } | undefined,
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+  },
+}));
+
+vi.mock('@/components/seeker-wallet-provider', () => ({
+  useSeekerWallet: () => walletMock.current,
+}));
+
+const exitGuardMock = vi.hoisted(() => ({
+  current: {
+    apiBaseUrl: 'http://10.0.2.2:3101',
+    setApiBaseUrl: vi.fn(),
+    outputMint: 'USDC' as const,
+    setOutputMint: vi.fn(),
+    demoMode: true,
+    setDemoMode: vi.fn(),
+    isSessionVerified: false,
+    isSigningSession: false,
+    signSession: vi.fn(),
+    pushStatusMessage: 'Local alerts ready',
+    pushToken: null as string | null,
+    triggerLocalTestAlert: vi.fn().mockResolvedValue('notif-1'),
+    triggerRemoteTestAlert: vi
+      .fn()
+      .mockResolvedValue({ sent: false, provider: 'unconfigured' }),
+  },
+}));
+
+vi.mock('@/components/exitguard-provider', () => ({
+  useExitGuard: () => exitGuardMock.current,
+}));
+
+const DEMO_SCAN_RESPONSE = vi.hoisted(() => ({
+  walletPubkey: '95ddWCEqs7bX1vAPFXgAxNKmYkCvpQFiurCk4KWg2AST',
+  isDemo: true,
+  outputMint: 'USDC',
+  outputSymbol: 'USDC',
+  outputPriceUsd: 1,
+  scannedAt: '2026-12-06T10:00:00Z',
+  totalSplHoldings: 1,
+  returnedCount: 1,
+  attribution: 'Data provided by CoinGecko',
+  holdings: [
+    {
+      mint: '5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupump',
+      symbol: 'Blep',
+      name: 'Blep',
+      decimals: 6,
+      imageUrl: null,
+      tokenProgram: 'spl',
+      rawBalance: '100000000',
+      spendableRaw: '100000000',
+      spendableUi: 100,
+      isFrozen: false,
+      referencePriceUsd: 28.55,
+      referenceValueUsd: 2855.55,
+      outputMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+      outputSymbol: 'USDC',
+      executableOutRaw: '2418750000',
+      executableOutUi: 2418.75,
+      executableValueUsd: 2418.75,
+      minOutRaw: '2382468750',
+      minOutUi: 2382.47,
+      exitGapPct: 15.3,
+      priceImpactPct: 0.15,
+      routeLabels: ['Raydium'],
+      quoteExpiresAt: '2026-12-06T10:05:00Z',
+      status: 'executable',
+      statusReason: null,
+      pinnedPool: {
+        poolAddress: 'Pool111111111111111111111111111111111111111',
+        poolName: 'Blep / SOL',
+        poolCreatedAt: null,
+        baselineReserveUsd: 26277,
+        baselineAt: '2026-12-06T09:00:00Z',
+        currentReserveUsd: 26277,
+        lastCheckedAt: '2026-12-06T10:00:00Z',
+        reserveChangePct: 0,
+      },
+      watch: { isWatched: false, thresholdPct: 20, lastAlertedAt: null },
+      reserveHistory: [],
+    },
+  ],
+}));
+
+vi.mock('@/lib/api', () => ({
+  fetchHealth: vi.fn().mockResolvedValue({ ok: true, service: 'exitguard-backend' }),
+  fetchDemoScan: vi.fn().mockResolvedValue(DEMO_SCAN_RESPONSE),
+  fetchWalletScan: vi.fn().mockResolvedValue({
+    ...DEMO_SCAN_RESPONSE,
+    isDemo: false,
+    holdings: [],
+    returnedCount: 0,
+    totalSplHoldings: 0,
+  }),
+}));
+
+describe('HomeScreen', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    walletMock.current.account = undefined;
+    exitGuardMock.current.demoMode = true;
+    exitGuardMock.current.isSessionVerified = false;
+  });
+
+  it('renders Demo Wallet exit gap, CoinGecko attribution, and local test alert trigger', async () => {
+    const screen = await renderWithProviders(<HomeScreen />);
+
+    expect(await screen.findByText('Blep')).toBeTruthy();
+    expect(screen.getByText(/Full-position quote is 15\.3% below reference/)).toBeTruthy();
+    expect(screen.getByText(/Market & pool data provided by/)).toBeTruthy();
+
+    await fireEvent.press(screen.getByText('Send Test Alert (Local)'));
+    expect(exitGuardMock.current.triggerLocalTestAlert).toHaveBeenCalledWith(
+      '5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupump',
+      'Blep'
+    );
+  });
+
+  it('shows Sign Session (0 SOL Fee) when wallet is connected', async () => {
+    walletMock.current.account = { address: TEST_ADDRESS, label: 'Test Wallet' };
+    exitGuardMock.current.demoMode = false;
+
+    const screen = await renderWithProviders(<HomeScreen />);
+    const signBtn = await screen.findByText('Sign Session (0 SOL Fee)');
+    expect(signBtn).toBeTruthy();
+
+    await fireEvent.press(signBtn);
+    expect(exitGuardMock.current.signSession).toHaveBeenCalledOnce();
+  });
+});
