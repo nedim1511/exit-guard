@@ -1,0 +1,110 @@
+# ExitGuard — Position-Sized Exit Truth & Pool Reserve Alerts for Solana Seeker
+
+ExitGuard is a native Android Solana Mobile app (built for Solana Seeker) and TypeScript/SQLite backend that exposes the real executable value of long-tail SPL holdings before you try to sell.
+
+Wallets display a token's "paper value" (`spot price × balance`). On thin Solana pools, selling a full position incurs severe price impact, and pool USD reserves can fall rapidly. ExitGuard puts position-sized exit truth on the first screen:
+
+1. **CoinGecko Reference Value** (`reference spot price × spendable balance`)
+2. **Fresh Full-Position Jupiter Quote** (to **USDC** or **SKR**) highlighting the exact **Exit Gap %**
+3. **Minimum Received** after slippage and fees — followed after execution by the **Actual Credited Amount** verified from on-chain post-balance deltas.
+
+Market & pool data provided by **[CoinGecko](https://www.coingecko.com)**.
+
+---
+
+## Solana Mobile Scaffold
+
+The Android app in [`mobile/`](./mobile) was scaffolded directly using the official Solana Mobile CLI command:
+
+```bash
+npx solana-mobile@latest create mobile --template expo-kit-minimal --package-manager npm --skip-git --keep-example
+```
+
+- Uses **Seeker Connect / Mobile Wallet Adapter (MWA)** (`@solana-mobile/seeker-connect-react-native`).
+- Includes a fee-free MWA `signMessage` session bind (`POST /api/auth/challenge` → `POST /api/auth/verify-session`) so zero-balance wallets and FakeWallet emulators can test MWA signing.
+- Includes a 1-tap **Demo Wallet Preview (Read-Only)** backed by a live mainnet wallet holding illiquid long-tail tokens.
+- Executes 1-tap exits via **MWA `signAndSendTransactions`** — swap transactions are built and RPC preflight-simulated on the backend **only after** tapping Confirm.
+
+---
+
+## Exact CoinGecko Pro API Endpoints Used (Server-Side Only)
+
+All CoinGecko requests run strictly server-side in [`backend/src/services/coingecko.ts`](./backend/src/services/coingecko.ts) using `https://pro-api.coingecko.com/api/v3` and header `x-cg-pro-api-key`:
+
+1. `GET /onchain/networks/solana/tokens/multi/{addresses}` — reference USD prices, decimals, metadata, and top pool relationships for wallet SPL holdings.
+2. `GET /onchain/networks/solana/tokens/{mint}/pools?page=1` — fallback primary pool discovery (`pool_created_at`, `reserve_in_usd`) to pin a pool address and baseline timestamp.
+3. `GET /onchain/networks/solana/pools/multi/{addresses}` — **batched reserve polling** (up to **50 unique watched pools per call** every 60s) stored as timestamped snapshots in SQLite.
+
+> All API keys (`COINGECKO_API_KEY`, `JUPITER_API_KEY`, `SOLANA_RPC_URL`, Firebase credentials) remain strictly server-side and are never embedded in the APK.
+
+---
+
+## Repository Structure
+
+```text
+exitguard/
+├── mobile/                 # Expo / React Native Seeker app (`npx solana-mobile@latest create`)
+├── backend/                # Node.js + TypeScript + Express + SQLite API & reserve poller
+├── deploy/                 # PM2 process config and Nginx HTTPS reverse-proxy example
+├── .env.example            # Template environment variables
+└── README.md
+```
+
+---
+
+## Local Development Setup
+
+### 1. Backend (`backend/`)
+
+```bash
+cp .env.example backend/.env
+# Fill SOLANA_RPC_URL (Helius mainnet), COINGECKO_API_KEY, JUPITER_API_KEY
+cd backend
+npm install
+npm test
+npm run dev
+```
+
+Backend runs on `http://localhost:3101` (`GET /health`, `GET /api/demo/scan`, `GET /api/wallet/:pubkey/scan`, `GET /api/holding/:mint`, `POST /api/auth/challenge`, `POST /api/auth/verify-session`, `POST /api/swap/build`, `POST /api/swap/verify`, `POST /api/watch`, `DELETE /api/watch/:mint`, `POST /api/push/test`).
+
+### 2. Mobile (`mobile/`)
+
+```bash
+cd mobile
+npm install
+npm test
+npx expo prebuild -p android
+```
+
+- Local emulator builds default `API_BASE_URL` to `http://10.0.2.2:3101` (or `http://127.0.0.1:3101` with `adb reverse tcp:3101 tcp:3101`). You can also switch `API_BASE_URL` directly inside the app's header API settings.
+- Android release builds enforce **HTTPS-only** for all remote domains (`network_security_config.xml`) while permitting loopback (`10.0.2.2`, `127.0.0.1`, `localhost`) for local testing.
+
+### 3. Push Alerts (Local + Optional Remote FCM)
+
+- **Local Test Alert (`Send Test Alert (Local)`):** Creates the `exitguard-alerts` Android notification channel before requesting permissions and fires a local notification routed through the same cold-start deep-link handler (`exitguard://holding/<mint>`) — works on emulators without Google Play Services.
+- **Remote FCM Push (`Send Remote Push` & `-20%` Pool Reserve Watcher):**
+  - Place your gitignored `google-services.json` in `mobile/google-services.json` before `expo prebuild` / Gradle build (`app.config.ts` detects it automatically).
+  - Set `FIREBASE_SERVICE_ACCOUNT_PATH` in `backend/.env` pointing to your gitignored Firebase Admin SDK JSON.
+
+---
+
+## Building the Universal Signed Release APK (`arm64-v8a` + `x86_64`)
+
+```bash
+cd mobile
+npx expo prebuild -p android --clean
+cd android
+EXITGUARD_KEYSTORE_PATH=/path/to/your-release.jks \
+EXITGUARD_KEYSTORE_PASSWORD=... \
+EXITGUARD_KEY_ALIAS=exitguard \
+EXITGUARD_KEY_PASSWORD=... \
+./gradlew :app:assembleRelease
+```
+
+Output APK: `mobile/android/app/build/outputs/apk/release/app-release.apk` (configured with `reactNativeArchitectures=arm64-v8a,x86_64`).
+
+---
+
+## VPS Production Deployment (PM2 + Nginx HTTPS)
+
+See [`deploy/ecosystem.config.cjs`](./deploy/ecosystem.config.cjs) and [`deploy/nginx-exitguard.conf.example`](./deploy/nginx-exitguard.conf.example) for running the backend behind TLS on a VPS, then build the release APK with `EXPO_PUBLIC_API_BASE_URL=https://api.yourdomain.com`.
