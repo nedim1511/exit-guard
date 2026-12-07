@@ -1,16 +1,74 @@
 import { useQuery } from '@tanstack/react-query'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import React, { useEffect, useRef, useState } from 'react'
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, Linking, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useExitGuards } from '@/components/exitguards-provider'
 import { verifySwapReceipt } from '@/lib/api'
 import { formatExactRawTokenAmount, formatShortAddress, formatTokenAmount } from '@/lib/format'
-import type { OutputMintSymbol } from '@/lib/types'
-import { NeuButton, NeuIcon, NeuProgressBar, NeuStateReveal, NeuSurface, triggerSuccessHaptic } from '@/theme/neu'
-import { Palette, Spacing, TabularNums, Typography } from '@/theme/tokens'
+import { getOutputMintDecimals, type OutputMintSymbol } from '@/lib/types'
+import {
+  AmbientGlow,
+  GlowTone,
+  NeuButton,
+  NeuIcon,
+  NeuProgressBar,
+  NeuStateReveal,
+  NeuSurface,
+  triggerSuccessHaptic,
+} from '@/theme/neu'
+import { Palette, Radii, Spacing, TabularNums, Typography } from '@/theme/tokens'
 
 const MAX_POLL_DURATION_MS = 75_000
+
+/**
+ * Circular status ring centerpiece inspired by modern fintech progress rings.
+ */
+function StatusRing({
+  tone,
+  icon,
+  loading = false,
+}: {
+  tone: 'emerald' | 'warn' | 'danger'
+  icon?: 'check' | 'alert' | 'close'
+  loading?: boolean
+}) {
+  const palette =
+    tone === 'warn'
+      ? { ring: Palette.warning, bg: Palette.warningSubtle, glow: 'rgba(245, 184, 65, 0.28)' }
+      : tone === 'danger'
+        ? { ring: Palette.error, bg: Palette.errorSubtle, glow: 'rgba(244, 106, 120, 0.28)' }
+        : { ring: Palette.accent, bg: Palette.accentSubtle, glow: 'rgba(94, 224, 141, 0.30)' }
+
+  return (
+    <View
+      style={[
+        styles.ringOuter,
+        {
+          borderColor: palette.ring,
+          backgroundColor: palette.bg,
+          boxShadow: [
+            {
+              offsetX: 0,
+              offsetY: 0,
+              blurRadius: 36,
+              spreadDistance: -4,
+              color: palette.glow,
+            },
+          ],
+        },
+      ]}
+    >
+      <View style={styles.ringInner}>
+        {loading ? (
+          <ActivityIndicator color={palette.ring} size="large" />
+        ) : icon ? (
+          <NeuIcon name={icon} color={palette.ring} size={36} />
+        ) : null}
+      </View>
+    </View>
+  )
+}
 
 export default function ReceiptScreen() {
   const params = useLocalSearchParams<{
@@ -29,7 +87,8 @@ export default function ReceiptScreen() {
   const signature = Array.isArray(params.signature) ? params.signature[0] : params.signature || ''
   const walletPubkey = Array.isArray(params.walletPubkey) ? params.walletPubkey[0] : params.walletPubkey || ''
   const inputMint = Array.isArray(params.inputMint) ? params.inputMint[0] : params.inputMint || ''
-  const outputMint: OutputMintSymbol = String(params.outputMint || 'USDC').toUpperCase() === 'SKR' ? 'SKR' : 'USDC'
+  const rawOut = String(params.outputMint || 'USDC').toUpperCase()
+  const outputMint: OutputMintSymbol = rawOut === 'SOL' ? 'SOL' : rawOut === 'SKR' ? 'SKR' : 'USDC'
   const lastValidBlockHeight = params.lastValidBlockHeight ? Number(params.lastValidBlockHeight) : null
   const txMessageHash = Array.isArray(params.txMessageHash) ? params.txMessageHash[0] : params.txMessageHash || null
 
@@ -79,214 +138,191 @@ export default function ReceiptScreen() {
   const timedOutPending = data?.status === 'pending' && pollTimedOut
   const pollProgress = Math.min(0.95, Math.max(0.12, pollElapsedMs / MAX_POLL_DURATION_MS))
 
+  const glowTone: GlowTone =
+    data?.status === 'failed' || (!verifyQuery.isLoading && !data)
+      ? 'danger'
+      : data?.status === 'expired' || data?.status === 'unverified' || timedOutPending
+        ? 'warning'
+        : 'emerald'
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['bottom', 'left', 'right']}>
+      <AmbientGlow tone={glowTone} />
       <Stack.Screen
         options={{
-          title: data?.status === 'confirmed' ? 'Verified Exit Receipt' : 'Exit Receipt',
+          title: data?.status === 'confirmed' ? 'Exit Confirmed' : 'Receipt',
         }}
       />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {verifyQuery.isLoading || data?.status === 'pending' ? (
-          <NeuStateReveal>
-            <NeuSurface depth="raised" style={styles.card}>
-              <View style={styles.statusHeader}>
-                <NeuIcon name="dot" color={timedOutPending ? Palette.warning : Palette.accent} size={13} />
-                <Text
-                  style={[
-                    Typography.caption,
-                    {
-                      color: timedOutPending ? Palette.warning : Palette.accent,
-                    },
-                  ]}
-                >
-                  {timedOutPending ? 'Confirmation Delayed' : 'Verifying On-Chain'}
-                </Text>
-              </View>
-
-              <Text style={Typography.title}>
-                {timedOutPending ? 'Still Waiting for On-Chain Confirmation' : 'Confirming On-Chain Settlement...'}
+          <NeuStateReveal style={styles.stack}>
+            <View style={styles.heroCenter}>
+              <StatusRing
+                tone={timedOutPending ? 'warn' : 'emerald'}
+                icon={timedOutPending ? 'alert' : undefined}
+                loading={!timedOutPending}
+              />
+              <Text style={[Typography.heading, styles.centerText]}>
+                {timedOutPending ? 'Still confirming…' : 'Confirming on Solana'}
               </Text>
-
-              {!timedOutPending ? <NeuProgressBar progress={pollProgress} color={Palette.accent} /> : null}
-
-              <Text style={Typography.body}>
-                ExitGuards only reports success after verifying confirmed Solana RPC status and recipient {outputMint}{' '}
-                post-balance delta.
+              <Text style={[Typography.body, styles.centerText]}>
+                {timedOutPending
+                  ? 'Network confirmation is taking longer than usual.'
+                  : `Checking your ${outputMint} payout on-chain.`}
               </Text>
+            </View>
 
-              <View style={styles.hairlineDivider} />
+            {!timedOutPending ? <NeuProgressBar progress={pollProgress} color={Palette.accent} height={5} /> : null}
 
-              <View style={styles.metaRow}>
-                <Text style={Typography.caption}>Signature</Text>
-                <Text style={[Typography.caption, TabularNums, { color: Palette.textPrimary }]}>
-                  {formatShortAddress(signature, 10)}
-                </Text>
-              </View>
-
-              {timedOutPending ? (
-                <View style={styles.actionStack}>
-                  <NeuButton
-                    variant="secondary"
-                    label="Check Again"
-                    onPress={() => {
-                      const t = Date.now()
-                      setPollStartedAt(t)
-                      setNowMs(t)
-                      void verifyQuery.refetch()
-                    }}
-                  />
-                  <NeuButton
-                    variant="ghost"
-                    label="Inspect on Solscan"
-                    rightSlot={<NeuIcon name="external" color={Palette.textSecondary} size={12} />}
-                    onPress={() => void Linking.openURL(`https://solscan.io/tx/${signature}`)}
-                  />
-                </View>
-              ) : null}
+            <NeuSurface depth="raised" radius={Radii.lg} style={styles.metaTileSingle}>
+              <Text style={Typography.label}>Transaction</Text>
+              <Text style={[Typography.subtitle, TabularNums]}>{formatShortAddress(signature, 10)}</Text>
             </NeuSurface>
+
+            {timedOutPending ? (
+              <View style={styles.actionStack}>
+                <NeuButton
+                  variant="secondary"
+                  label="Check Again"
+                  onPress={() => {
+                    const t = Date.now()
+                    setPollStartedAt(t)
+                    setNowMs(t)
+                    void verifyQuery.refetch()
+                  }}
+                />
+                <NeuButton
+                  variant="ghost"
+                  label="View on Solscan"
+                  rightSlot={<NeuIcon name="external" color={Palette.textSecondary} size={14} />}
+                  onPress={() => void Linking.openURL(`https://solscan.io/tx/${signature}`)}
+                />
+              </View>
+            ) : null}
           </NeuStateReveal>
         ) : data?.status === 'expired' ? (
-          <NeuStateReveal>
-            <NeuSurface depth="raised" style={styles.card}>
-              <View style={styles.statusHeader}>
-                <NeuIcon name="dot" color={Palette.warning} size={13} />
-                <Text style={[Typography.caption, { color: Palette.warning }]}>Expired</Text>
-              </View>
-              <Text style={Typography.title}>Transaction Expired Without Landing</Text>
-              <Text style={Typography.body}>
-                {data.reason || 'Blockhash expired before confirmation. Safe to return and request a fresh quote.'}
+          <NeuStateReveal style={styles.stack}>
+            <View style={styles.heroCenter}>
+              <StatusRing tone="warn" icon="alert" />
+              <Text style={[Typography.heading, styles.centerText]}>Transaction Expired</Text>
+              <Text style={[Typography.body, styles.centerText]}>
+                {data.reason || 'Nothing was sold. Go back for a fresh quote.'}
               </Text>
-              <NeuButton
-                variant="secondary"
-                label="Check Signature on Solscan"
-                rightSlot={<NeuIcon name="external" color={Palette.textPrimary} size={12} />}
-                onPress={() => void Linking.openURL(data.explorerUrl)}
-              />
-            </NeuSurface>
+            </View>
+            <NeuButton
+              variant="secondary"
+              label="View on Solscan"
+              rightSlot={<NeuIcon name="external" color={Palette.textPrimary} size={14} />}
+              onPress={() => void Linking.openURL(data.explorerUrl)}
+            />
           </NeuStateReveal>
         ) : data?.status === 'unverified' ? (
-          <NeuStateReveal>
-            <NeuSurface depth="raised" style={styles.card}>
-              <View style={styles.statusHeader}>
-                <NeuIcon name="dot" color={Palette.warning} size={13} />
-                <Text style={[Typography.caption, { color: Palette.warning }]}>Unverified Delta</Text>
-              </View>
-              <Text style={Typography.title}>Receipt Could Not Be Verified</Text>
-              <Text style={Typography.body}>
-                {data.reason || 'Confirmed transaction did not match expected wallet exit balance deltas.'}
+          <NeuStateReveal style={styles.stack}>
+            <View style={styles.heroCenter}>
+              <StatusRing tone="warn" icon="alert" />
+              <Text style={[Typography.heading, styles.centerText]}>Could Not Verify</Text>
+              <Text style={[Typography.body, styles.centerText]}>
+                {data.reason || 'Balance change did not match the expected payout.'}
               </Text>
-              <NeuButton
-                variant="secondary"
-                label="Inspect Transaction on Solscan"
-                rightSlot={<NeuIcon name="external" color={Palette.textPrimary} size={12} />}
-                onPress={() => void Linking.openURL(data.explorerUrl)}
-              />
-            </NeuSurface>
+            </View>
+            <NeuButton
+              variant="secondary"
+              label="View on Solscan"
+              rightSlot={<NeuIcon name="external" color={Palette.textPrimary} size={14} />}
+              onPress={() => void Linking.openURL(data.explorerUrl)}
+            />
           </NeuStateReveal>
         ) : data?.status === 'failed' ? (
-          <NeuStateReveal>
-            <NeuSurface depth="raised" style={styles.card}>
-              <View style={styles.statusHeader}>
-                <NeuIcon name="dot" color={Palette.error} size={13} />
-                <Text style={[Typography.caption, { color: Palette.error }]}>Failed On-Chain</Text>
-              </View>
-              <Text style={Typography.title}>Transaction Failed On-Chain</Text>
-              <Text style={Typography.body}>{JSON.stringify(data.err ?? 'Execution failed')}</Text>
-              <NeuButton
-                variant="secondary"
-                label="Inspect on Solscan"
-                rightSlot={<NeuIcon name="external" color={Palette.textPrimary} size={12} />}
-                onPress={() => void Linking.openURL(data.explorerUrl)}
-              />
-            </NeuSurface>
+          <NeuStateReveal style={styles.stack}>
+            <View style={styles.heroCenter}>
+              <StatusRing tone="danger" icon="close" />
+              <Text style={[Typography.heading, styles.centerText]}>Transaction Failed</Text>
+              <Text style={[Typography.body, styles.centerText]}>
+                {typeof data.err === 'string' ? data.err : JSON.stringify(data.err ?? 'Execution failed')}
+              </Text>
+            </View>
+            <NeuButton
+              variant="secondary"
+              label="View on Solscan"
+              rightSlot={<NeuIcon name="external" color={Palette.textPrimary} size={14} />}
+              onPress={() => void Linking.openURL(data.explorerUrl)}
+            />
           </NeuStateReveal>
         ) : data?.status === 'confirmed' ? (
-          <NeuStateReveal>
-            <NeuSurface depth="raised" style={styles.card}>
-              <View style={styles.statusHeader}>
-                <NeuIcon name="check" color={Palette.success} size={13} />
-                <Text style={[Typography.caption, { color: Palette.success }]}>On-Chain Balance Delta Verified</Text>
-              </View>
-
-              <View style={styles.heroAmountBlock}>
-                <Text style={Typography.caption}>Actual Credited {data.outputSymbol}</Text>
-                <Text style={[Typography.display, TabularNums]}>
-                  {formatExactRawTokenAmount(data.creditedRaw, data.outputDecimals ?? 6, data.outputSymbol)}
+          <NeuStateReveal style={styles.stack}>
+            <View style={styles.heroCenter}>
+              <StatusRing tone="emerald" icon="check" />
+              <Text style={[Typography.bodyStrong, { color: Palette.accent }]}>Received</Text>
+              <Text style={[Typography.hero, TabularNums, styles.centerText]} adjustsFontSizeToFit numberOfLines={1}>
+                {formatExactRawTokenAmount(
+                  data.creditedRaw,
+                  data.outputDecimals ?? getOutputMintDecimals(data.outputSymbol),
+                  data.outputSymbol,
+                )}
+              </Text>
+              {params.expectedOutUi ? (
+                <Text style={[Typography.label, TabularNums, styles.centerText]}>
+                  Estimated {formatTokenAmount(Number(params.expectedOutUi), data.outputSymbol)}
                 </Text>
-                {params.expectedOutUi ? (
-                  <Text style={[Typography.body, TabularNums]}>
-                    Quoted estimate was {formatTokenAmount(Number(params.expectedOutUi), data.outputSymbol)}.
-                  </Text>
-                ) : null}
-              </View>
+              ) : null}
+            </View>
 
-              <View style={styles.hairlineDivider} />
+            <View style={styles.statGrid}>
+              <NeuSurface depth="raised" radius={Radii.lg} style={styles.statTile}>
+                <Text style={[Typography.subtitle, TabularNums]}>{data.slot ?? '—'}</Text>
+                <Text style={Typography.label}>Solana slot</Text>
+              </NeuSurface>
+              <NeuSurface depth="raised" radius={Radii.lg} style={styles.statTile}>
+                <Text style={[Typography.subtitle, TabularNums]} numberOfLines={1}>
+                  {formatShortAddress(data.signature, 6)}
+                </Text>
+                <Text style={Typography.label}>Transaction</Text>
+              </NeuSurface>
+            </View>
 
-              <View style={styles.metaList}>
-                <View style={styles.metaRow}>
-                  <Text style={Typography.caption}>Slot</Text>
-                  <Text style={[Typography.bodyStrong, TabularNums, { color: Palette.textPrimary }]}>
-                    {data.slot ?? '—'}
-                  </Text>
-                </View>
-                <View style={styles.metaRow}>
-                  <Text style={Typography.caption}>Signature</Text>
-                  <Text style={[Typography.bodyStrong, TabularNums, { color: Palette.textPrimary }]}>
-                    {formatShortAddress(data.signature, 8)}
-                  </Text>
-                </View>
-              </View>
-
-              <NeuButton
-                variant="secondary"
-                label="View Verified Tx on Solscan"
-                rightSlot={<NeuIcon name="external" color={Palette.textPrimary} size={12} />}
-                onPress={() => void Linking.openURL(data.explorerUrl)}
-              />
-            </NeuSurface>
+            <NeuButton
+              variant="secondary"
+              label="View on Solscan"
+              rightSlot={<NeuIcon name="external" color={Palette.textPrimary} size={14} />}
+              onPress={() => void Linking.openURL(data.explorerUrl)}
+            />
           </NeuStateReveal>
         ) : (
-          <NeuStateReveal>
-            <NeuSurface depth="raised" style={styles.card}>
-              <View style={styles.statusHeader}>
-                <NeuIcon name="dot" color={Palette.error} size={13} />
-                <Text style={[Typography.caption, { color: Palette.error }]}>Verification Error</Text>
-              </View>
-              <Text style={Typography.title}>Unable to verify transaction</Text>
-              <Text style={Typography.body}>
+          <NeuStateReveal style={styles.stack}>
+            <View style={styles.heroCenter}>
+              <StatusRing tone="danger" icon="close" />
+              <Text style={[Typography.heading, styles.centerText]}>Verification Error</Text>
+              <Text style={[Typography.body, styles.centerText]}>
                 {verifyQuery.error instanceof Error
                   ? verifyQuery.error.message
-                  : 'Unable to reach Solana RPC verification endpoint.'}
+                  : 'Could not reach Solana verification service.'}
               </Text>
+            </View>
+            {signature ? (
+              <NeuSurface depth="raised" radius={Radii.lg} style={styles.metaTileSingle}>
+                <Text style={Typography.label}>Transaction</Text>
+                <Text style={[Typography.subtitle, TabularNums]}>{formatShortAddress(signature, 10)}</Text>
+              </NeuSurface>
+            ) : null}
+            <View style={styles.actionStack}>
+              <NeuButton variant="secondary" label="Retry" onPress={() => void verifyQuery.refetch()} />
               {signature ? (
-                <>
-                  <View style={styles.hairlineDivider} />
-                  <View style={styles.metaRow}>
-                    <Text style={Typography.caption}>Signature</Text>
-                    <Text style={[Typography.caption, TabularNums, { color: Palette.textPrimary }]}>
-                      {formatShortAddress(signature, 10)}
-                    </Text>
-                  </View>
-                </>
+                <NeuButton
+                  variant="ghost"
+                  label="View on Solscan"
+                  rightSlot={<NeuIcon name="external" color={Palette.textSecondary} size={14} />}
+                  onPress={() => void Linking.openURL(`https://solscan.io/tx/${signature}`)}
+                />
               ) : null}
-              <View style={styles.actionStack}>
-                <NeuButton variant="secondary" label="Retry Verification" onPress={() => void verifyQuery.refetch()} />
-                {signature ? (
-                  <NeuButton
-                    variant="ghost"
-                    label="Inspect on Solscan"
-                    rightSlot={<NeuIcon name="external" color={Palette.textSecondary} size={12} />}
-                    onPress={() => void Linking.openURL(`https://solscan.io/tx/${signature}`)}
-                  />
-                ) : null}
-              </View>
-            </NeuSurface>
+            </View>
           </NeuStateReveal>
         )}
-
-        <NeuButton variant="primary" label="Back to Holdings" onPress={() => router.replace('/')} />
       </ScrollView>
+
+      <View style={styles.stickyFooter}>
+        <NeuButton variant="primary" label="Back to Holdings" onPress={() => router.replace('/')} />
+      </View>
     </SafeAreaView>
   )
 }
@@ -296,39 +332,64 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: Palette.surface,
   },
+  scroll: {
+    flex: 1,
+  },
   content: {
     paddingHorizontal: Spacing.screen,
-    paddingTop: Spacing.base,
+    paddingTop: Spacing.xl,
     paddingBottom: Spacing.xl,
+  },
+  stack: {
     gap: Spacing.lg,
   },
-  card: {
-    padding: Spacing.screen,
-    gap: Spacing.base,
-  },
-  statusHeader: {
-    flexDirection: 'row',
+  heroCenter: {
     alignItems: 'center',
     gap: Spacing.sm,
   },
-  heroAmountBlock: {
-    gap: Spacing.xs,
-  },
-  hairlineDivider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: Palette.hairline,
-  },
-  metaList: {
-    gap: Spacing.md,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  ringOuter: {
+    width: 124,
+    height: 124,
+    borderRadius: 62,
+    borderWidth: 4,
     alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: Spacing.sm,
+  },
+  ringInner: {
+    width: 102,
+    height: 102,
+    borderRadius: 51,
+    backgroundColor: Palette.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  centerText: {
+    textAlign: 'center',
+  },
+  statGrid: {
+    flexDirection: 'row',
     gap: Spacing.md,
+  },
+  statTile: {
+    flex: 1,
+    padding: Spacing.base,
+    gap: 4,
+  },
+  metaTileSingle: {
+    padding: Spacing.base,
+    gap: 4,
+    alignItems: 'center',
   },
   actionStack: {
     gap: Spacing.sm,
-    paddingTop: Spacing.xs,
+  },
+  stickyFooter: {
+    paddingHorizontal: Spacing.screen,
+    paddingTop: Spacing.md,
+    paddingBottom: Spacing.base,
+    backgroundColor: Palette.surface,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Palette.hairline,
   },
 })

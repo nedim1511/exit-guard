@@ -13,7 +13,7 @@ import {
 const buildSchema = z.object({
   walletPubkey: z.string().min(32).max(64),
   inputMint: z.string().min(32).max(64),
-  outputMint: z.enum(['USDC', 'SKR']).default('USDC'),
+  outputMint: z.enum(['USDC', 'SOL', 'SKR']).default('USDC'),
   amountRaw: z.string().regex(/^\d+$/).optional(),
   expectedMinOutRaw: z.string().regex(/^\d+$/),
   slippageBps: z.number().int().min(10).max(500).default(150),
@@ -23,7 +23,7 @@ const verifySchema = z.object({
   signature: z.string().min(32).max(128),
   walletPubkey: z.string().min(32).max(64),
   inputMint: z.string().min(32).max(64),
-  outputMint: z.enum(['USDC', 'SKR']).default('USDC'),
+  outputMint: z.enum(['USDC', 'SOL', 'SKR']).default('USDC'),
   lastValidBlockHeight: z.number().int().positive().nullable().optional(),
   txMessageHash: z.string().length(64).nullable().optional(),
 });

@@ -16,6 +16,7 @@ import { useSeekerWallet } from '@/components/seeker-wallet-provider'
 import { DEFAULT_API_BASE_URL, SAMPLE_DEEP_LINK_MINT, SAMPLE_DEMO_WALLET } from '@/constants/app-config'
 import { ApiError, requestAuthChallenge, sendRemoteTestPush, syncSessionPushToken, verifyAuthSession } from '@/lib/api'
 import {
+  checkExistingNotificationSetup,
   initializeNotificationsAndPushToken,
   NotificationPermissionState,
   scheduleLocalTestAlert,
@@ -24,6 +25,7 @@ import type { OutputMintSymbol } from '@/lib/types'
 
 const STORAGE_API_URL = 'exitguards.apiBaseUrl'
 const STORAGE_SESSION = 'exitguards.session'
+const STORAGE_ONBOARDING = 'exitguards.onboardingCompleted'
 
 interface StoredSession {
   apiBaseUrl: string
@@ -39,6 +41,10 @@ export interface ExitGuardsContextValue {
   setOutputMint: (next: OutputMintSymbol) => void
   demoMode: boolean
   setDemoMode: (next: boolean) => void
+  isHydrating: boolean
+  onboardingCompleted: boolean
+  completeOnboarding: () => Promise<void>
+  replayOnboarding: () => Promise<void>
   sessionToken: string | null
   verifiedWallet: string | null
   verifiedAt: string | null
@@ -76,6 +82,8 @@ export function ExitGuardsProvider({ children }: PropsWithChildren) {
   const [apiBaseUrl, setApiBaseUrlState] = useState(DEFAULT_API_BASE_URL)
   const [outputMint, setOutputMint] = useState<OutputMintSymbol>('USDC')
   const [demoMode, setDemoMode] = useState(false)
+  const [isHydrating, setIsHydrating] = useState(true)
+  const [onboardingCompleted, setOnboardingCompleted] = useState(false)
   const [session, setSession] = useState<StoredSession | null>(null)
   const [isSigningSession, setIsSigningSession] = useState(false)
 
@@ -114,9 +122,10 @@ export function ExitGuardsProvider({ children }: PropsWithChildren) {
     let active = true
     void (async () => {
       try {
-        const [savedUrl, savedSessionRaw] = await Promise.all([
+        const [savedUrl, savedSessionRaw, savedOnboarding] = await Promise.all([
           AsyncStorage.getItem(STORAGE_API_URL),
           AsyncStorage.getItem(STORAGE_SESSION),
+          AsyncStorage.getItem(STORAGE_ONBOARDING),
         ])
         if (!active) return
         if (savedUrl && (__DEV__ || process.env.EXPO_PUBLIC_ALLOW_URL_SWITCH === 'true')) {
@@ -128,8 +137,13 @@ export function ExitGuardsProvider({ children }: PropsWithChildren) {
             setSession(parsed)
           }
         }
+        if (savedOnboarding === '1') {
+          setOnboardingCompleted(true)
+        }
       } catch {
         // Ignore storage hydration errors
+      } finally {
+        if (active) setIsHydrating(false)
       }
     })()
     return () => {
@@ -137,13 +151,13 @@ export function ExitGuardsProvider({ children }: PropsWithChildren) {
     }
   }, [])
 
-  // 2. Initialize notification channel + optional FCM push token with a single rotation listener.
+  // 2. Silently check existing notification permission + FCM token without prompting on launch.
   useEffect(() => {
     let active = true
     const startVersion = pushTokenVersionRef.current
     void (async () => {
       try {
-        const pushRes = await initializeNotificationsAndPushToken()
+        const pushRes = await checkExistingNotificationSetup()
         if (!active) return
         notificationPermissionRef.current = pushRes.permission
         setNotificationPermission(pushRes.permission)
@@ -191,6 +205,16 @@ export function ExitGuardsProvider({ children }: PropsWithChildren) {
       setPushStatusMessage(res.statusMessage)
     }
     setSyncRetryTick((n) => n + 1)
+  }, [])
+
+  const completeOnboarding = useCallback(async () => {
+    setOnboardingCompleted(true)
+    await AsyncStorage.setItem(STORAGE_ONBOARDING, '1').catch(() => {})
+  }, [])
+
+  const replayOnboarding = useCallback(async () => {
+    setOnboardingCompleted(false)
+    await AsyncStorage.removeItem(STORAGE_ONBOARDING).catch(() => {})
   }, [])
 
   const clearSession = useCallback(async () => {
@@ -405,8 +429,12 @@ export function ExitGuardsProvider({ children }: PropsWithChildren) {
       setApiBaseUrl,
       outputMint,
       setOutputMint,
-      demoMode: demoMode || !account,
+      demoMode,
       setDemoMode,
+      isHydrating,
+      onboardingCompleted,
+      completeOnboarding,
+      replayOnboarding,
       sessionToken: activeSession?.sessionToken ?? null,
       verifiedWallet: activeSession?.walletPubkey ?? null,
       verifiedAt: activeSession?.verifiedAt ?? null,
@@ -422,18 +450,21 @@ export function ExitGuardsProvider({ children }: PropsWithChildren) {
       triggerRemoteTestAlert,
     }),
     [
-      account,
       activeSession,
       apiBaseUrl,
       clearSession,
+      completeOnboarding,
       demoMode,
+      isHydrating,
       isSessionVerified,
       isSigningSession,
       notificationPermission,
+      onboardingCompleted,
       outputMint,
       pushStatusMessage,
       pushToken,
       refreshPushSetup,
+      replayOnboarding,
       setApiBaseUrl,
       signSession,
       triggerLocalTestAlert,

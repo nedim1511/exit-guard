@@ -1,6 +1,6 @@
 import { SeekerConnectError } from '@solana-mobile/seeker-connect-react-native'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useLocalSearchParams, useRouter } from 'expo-router'
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { toUint8Array } from 'js-base64'
 import React, { useEffect, useRef, useState } from 'react'
 import { Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
@@ -10,15 +10,16 @@ import { useExitGuards } from '@/components/exitguards-provider'
 import { useSeekerWallet } from '@/components/seeker-wallet-provider'
 import { ApiError, buildSwapTx, fetchHoldingDetail, registerWatch, removeWatch } from '@/lib/api'
 import {
-  describeExitGap,
   formatExactRawTokenAmount,
   formatShortAddress,
   formatTimestamp,
   formatTokenAmount,
   formatUsd,
 } from '@/lib/format'
-import type { OutputMintSymbol } from '@/lib/types'
+import { getOutputMintDecimals, type OutputMintSymbol } from '@/lib/types'
 import {
+  AmbientGlow,
+  GlowTone,
   NeuBanner,
   NeuButton,
   NeuDisclosure,
@@ -28,10 +29,13 @@ import {
   NeuSkeleton,
   NeuStateReveal,
   NeuSurface,
+  StatusPill,
+  StatusTone,
+  TokenAvatar,
   triggerLightHaptic,
   triggerSuccessHaptic,
 } from '@/theme/neu'
-import { Palette, Radii, Spacing, TabularNums, TouchTarget, Typography } from '@/theme/tokens'
+import { Palette, Radii, Spacing, TabularNums, Typography } from '@/theme/tokens'
 
 const QUOTE_TTL_BASELINE_SECONDS = 45
 
@@ -47,51 +51,96 @@ interface ReviewedConfirmQuote {
   quoteExpiresAt: string
 }
 
+function getDetailGapMeta(
+  exitGapPct: number | null,
+): { label: string; tone: StatusTone; glow: GlowTone; barColor: string; keptPct: number } | null {
+  if (exitGapPct === null || !Number.isFinite(exitGapPct)) return null
+  const keptPct = Math.max(0, Math.min(100, 100 - exitGapPct))
+  if (exitGapPct >= 15) {
+    return {
+      label: `-${exitGapPct.toFixed(1)}% vs paper · High slippage`,
+      tone: 'danger',
+      glow: 'danger',
+      barColor: Palette.error,
+      keptPct,
+    }
+  }
+  if (exitGapPct >= 5) {
+    return {
+      label: `-${exitGapPct.toFixed(1)}% vs paper · Moderate loss`,
+      tone: 'warn',
+      glow: 'warning',
+      barColor: Palette.warning,
+      keptPct,
+    }
+  }
+  if (exitGapPct >= 0.1) {
+    return {
+      label: `-${exitGapPct.toFixed(1)}% vs paper · Clean exit`,
+      tone: 'good',
+      glow: 'emerald',
+      barColor: Palette.accent,
+      keptPct,
+    }
+  }
+  if (exitGapPct <= -0.1) {
+    return {
+      label: `+${Math.abs(exitGapPct).toFixed(1)}% above paper`,
+      tone: 'good',
+      glow: 'emerald',
+      barColor: Palette.accent,
+      keptPct: 100,
+    }
+  }
+  return {
+    label: 'Matches paper value',
+    tone: 'good',
+    glow: 'emerald',
+    barColor: Palette.accent,
+    keptPct: 100,
+  }
+}
+
 function HoldingDetailSkeleton() {
   return (
     <View style={styles.skeletonWrap} accessibilityLabel="Loading holding details">
       <View style={styles.rowBetween}>
-        <View style={styles.skeletonCol}>
-          <NeuSkeleton width={96} height={24} radius={8} />
-          <NeuSkeleton width={148} height={14} radius={6} />
+        <View style={styles.tokenIdentity}>
+          <NeuSkeleton width={44} height={44} radius={22} />
+          <View style={styles.skeletonCol}>
+            <NeuSkeleton width={88} height={22} radius={6} />
+            <NeuSkeleton width={104} height={15} radius={5} />
+          </View>
         </View>
-        <NeuSkeleton width={128} height={48} radius={Radii.md} />
+        <NeuSkeleton width={132} height={44} radius={Radii.pill} />
       </View>
 
-      <NeuSurface depth="raised" style={styles.heroCard}>
-        <View style={styles.rowBetween}>
-          <NeuSkeleton width={150} height={14} radius={6} />
-          <NeuSkeleton width={72} height={14} radius={6} />
-        </View>
-        <NeuSkeleton width={200} height={36} radius={10} />
+      <View style={styles.heroCenter}>
         <NeuSkeleton width={120} height={16} radius={6} />
-        <View style={styles.hairlineDivider} />
+        <NeuSkeleton width={230} height={46} radius={12} />
+        <NeuSkeleton width={200} height={28} radius={Radii.pill} />
+      </View>
+
+      <View style={styles.statGrid}>
+        <NeuSurface depth="raised" style={styles.statTile}>
+          <NeuSkeleton width={96} height={24} radius={6} />
+          <NeuSkeleton width={80} height={14} radius={5} />
+        </NeuSurface>
+        <NeuSurface depth="raised" style={styles.statTile}>
+          <NeuSkeleton width={108} height={24} radius={6} />
+          <NeuSkeleton width={88} height={14} radius={5} />
+        </NeuSurface>
+      </View>
+
+      <NeuSurface depth="raised" style={styles.poolCard}>
         <View style={styles.rowBetween}>
-          <NeuSkeleton width={120} height={14} radius={6} />
-          <NeuSkeleton width={88} height={16} radius={6} />
-        </View>
-        <View style={styles.rowBetween}>
-          <NeuSkeleton width={132} height={14} radius={6} />
-          <NeuSkeleton width={104} height={16} radius={6} />
+          <View style={styles.skeletonCol}>
+            <NeuSkeleton width={124} height={20} radius={6} />
+            <NeuSkeleton width={104} height={14} radius={5} />
+          </View>
+          <NeuSkeleton width={96} height={46} radius={Radii.pill} />
         </View>
       </NeuSurface>
-
-      <View style={styles.poolSection}>
-        <View style={styles.rowBetween}>
-          <NeuSkeleton width={180} height={16} radius={6} />
-          <NeuSkeleton width={104} height={48} radius={Radii.md} />
-        </View>
-        <View style={styles.reserveCols}>
-          <View style={styles.reserveCol}>
-            <NeuSkeleton width={110} height={12} radius={5} />
-            <NeuSkeleton width={96} height={22} radius={6} />
-          </View>
-          <View style={styles.reserveCol}>
-            <NeuSkeleton width={100} height={12} radius={5} />
-            <NeuSkeleton width={96} height={22} radius={6} />
-          </View>
-        </View>
-      </View>
     </View>
   )
 }
@@ -116,7 +165,7 @@ export default function HoldingDetailScreen() {
   const [reviewedQuote, setReviewedQuote] = useState<ReviewedConfirmQuote | null>(null)
   const [isExecuting, setIsExecuting] = useState(false)
   const [isTogglingWatch, setIsTogglingWatch] = useState(false)
-  const [showReserveHistory, setShowReserveHistory] = useState(false)
+  const [showDetails, setShowDetails] = useState(false)
   const [statusBanner, setStatusBanner] = useState<string | null>(null)
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
 
@@ -191,7 +240,7 @@ export default function HoldingDetailScreen() {
           mint: holding.mint,
           sessionToken: activeToken,
         })
-        setStatusBanner(`Removed -20% pool watch for ${holding.symbol}.`)
+        setStatusBanner(`Stopped liquidity alerts for ${holding.symbol}.`)
       } else {
         const res = await registerWatch(apiBaseUrl, {
           walletPubkey: account.address,
@@ -200,7 +249,7 @@ export default function HoldingDetailScreen() {
           pushToken,
         })
         triggerSuccessHaptic()
-        setStatusBanner(`Watching ${res.watch.poolName || holding.symbol} (-20% USD reserve threshold).`)
+        setStatusBanner(`Alert on: ${res.watch.poolName || holding.symbol} (-20% liquidity drop).`)
       }
 
       await queryClient.invalidateQueries({ queryKey: ['holding'] })
@@ -251,7 +300,6 @@ export default function HoldingDetailScreen() {
         slippageBps: 150,
       })
 
-      // Double-check client-side that the built transaction enforces >= reviewed floor
       if (BigInt(built.quote.minOutRaw) < BigInt(reviewedQuote.minOutRaw)) {
         setReviewedQuote(null)
         void refetch()
@@ -306,16 +354,37 @@ export default function HoldingDetailScreen() {
     !isQuoteExpired &&
     !isFetching
 
-  const gapDescription = holding ? describeExitGap(holding.exitGapPct) : null
-  const severeGap = (holding?.exitGapPct ?? 0) >= 15
-  const moderateGap = (holding?.exitGapPct ?? 0) >= 5 && !severeGap
-  const gapColor = severeGap ? Palette.error : moderateGap ? Palette.warning : Palette.success
-
+  const gapMeta = holding ? getDetailGapMeta(holding.exitGapPct) : null
   const ttlProgress = quoteSecondsLeft !== null ? Math.min(1, quoteSecondsLeft / QUOTE_TTL_BASELINE_SECONDS) : null
+
+  const minSummaryDisplay = holding
+    ? holding.minOutUi !== null && holding.minOutUi !== undefined
+      ? formatTokenAmount(holding.minOutUi, holding.outputSymbol)
+      : holding.minOutRaw
+        ? formatExactRawTokenAmount(
+            holding.minOutRaw,
+            getOutputMintDecimals(holding.outputSymbol),
+            holding.outputSymbol,
+          )
+        : '—'
+    : '—'
+
+  const reserveDeltaTone: StatusTone =
+    holding?.pinnedPool?.reserveChangePct !== null && holding?.pinnedPool?.reserveChangePct !== undefined
+      ? holding.pinnedPool.reserveChangePct <= -15
+        ? 'danger'
+        : holding.pinnedPool.reserveChangePct < 0
+          ? 'warn'
+          : 'good'
+      : 'neutral'
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['bottom', 'left', 'right']}>
+      <AmbientGlow tone={gapMeta?.glow ?? 'emerald'} />
+      <Stack.Screen options={{ title: holding?.symbol || 'Exit Quote' }} />
+
       <ScrollView
+        style={styles.scroll}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -338,160 +407,150 @@ export default function HoldingDetailScreen() {
             }
           >
             <Text style={[Typography.body, { color: Palette.textPrimary }]}>
-              {holdingQuery.error instanceof Error ? holdingQuery.error.message : 'Unable to load holding details'}
+              {holdingQuery.error instanceof Error ? holdingQuery.error.message : 'Could not load exit quote'}
             </Text>
           </NeuBanner>
         ) : (
           <NeuStateReveal style={styles.loadedWrap}>
-            {/* Token Identity Header (Flat on base surface) */}
-            <View style={styles.tokenHeaderSection}>
-              <View style={styles.rowBetween}>
+            {/* Token Bar + Currency Pill Toggle */}
+            <View style={styles.rowBetween}>
+              <View style={styles.tokenIdentity}>
+                <TokenAvatar symbol={holding.symbol} imageUrl={holding.imageUrl} size={44} />
                 <View style={styles.tokenTitleWrap}>
-                  <Text style={Typography.title}>{holding.symbol}</Text>
-                  <Text style={Typography.caption} numberOfLines={1}>
-                    {holding.name} · {formatShortAddress(holding.mint, 6)}
+                  <View style={styles.symbolRow}>
+                    <Text style={Typography.title} numberOfLines={1}>
+                      {holding.symbol}
+                    </Text>
+                    {isDemoView ? <StatusPill label="DEMO" tone="accent" /> : null}
+                  </View>
+                  <Text style={[Typography.label, TabularNums]} numberOfLines={1}>
+                    {isDemoView || account
+                      ? formatTokenAmount(holding.spendableUi, holding.symbol)
+                      : 'Wallet not connected'}
                   </Text>
                 </View>
-
-                <NeuSegmentedControl
-                  options={['USDC', 'SKR'] as const}
-                  value={outputMint}
-                  onChange={setOutputMint}
-                  accessibilityLabel="Output token"
-                />
               </View>
 
-              <View style={styles.balanceRow}>
-                <Text style={Typography.caption}>
-                  {isDemoView ? 'Demo Wallet Balance (Read-Only)' : 'Connected Spendable Balance'}
+              <NeuSegmentedControl
+                options={['USDC', 'SOL', 'SKR'] as const}
+                value={outputMint}
+                onChange={setOutputMint}
+                accessibilityLabel="Output token"
+              />
+            </View>
+
+            {/* Centered Hero Focal Point (inspired by reference primary screen) */}
+            <View style={styles.heroCenter}>
+              <Text style={Typography.body}>Real exit payout</Text>
+              <Text style={[Typography.hero, TabularNums, styles.heroNumber]} adjustsFontSizeToFit numberOfLines={1}>
+                {holding.executableOutUi !== null
+                  ? formatTokenAmount(holding.executableOutUi, holding.outputSymbol)
+                  : '—'}
+              </Text>
+
+              {gapMeta ? (
+                <Text
+                  style={[
+                    Typography.bodyStrong,
+                    TabularNums,
+                    styles.centerText,
+                    {
+                      color:
+                        gapMeta.tone === 'danger'
+                          ? Palette.error
+                          : gapMeta.tone === 'warn'
+                            ? Palette.warning
+                            : Palette.accent,
+                    },
+                  ]}
+                >
+                  {gapMeta.label}
                 </Text>
-                <Text style={[Typography.bodyStrong, TabularNums]}>
-                  {isDemoView || account
-                    ? formatTokenAmount(holding.spendableUi, holding.symbol)
-                    : 'Wallet not connected (0)'}
-                </Text>
+              ) : holding.statusReason ? (
+                <Text style={[Typography.body, styles.centerText]}>{holding.statusReason}</Text>
+              ) : null}
+
+              {/* Live Quote Freshness & Value Retained Bar */}
+              <View style={styles.meterBlock}>
+                <View style={styles.rowBetween}>
+                  <Text style={Typography.label}>
+                    {gapMeta ? `${gapMeta.keptPct.toFixed(0)}% of paper value` : 'Quote status'}
+                  </Text>
+                  {quoteSecondsLeft !== null ? (
+                    <Pressable
+                      onPress={() => {
+                        triggerLightHaptic()
+                        void refetch()
+                      }}
+                      disabled={isFetching}
+                      hitSlop={12}
+                      accessibilityRole="button"
+                    >
+                      <Text
+                        style={[
+                          Typography.label,
+                          TabularNums,
+                          {
+                            color: isQuoteExpired || quoteSecondsLeft <= 10 ? Palette.warning : Palette.textSecondary,
+                          },
+                        ]}
+                      >
+                        {isQuoteExpired
+                          ? isFetching
+                            ? 'Refreshing…'
+                            : 'Expired · Refresh'
+                          : `Fresh ${quoteSecondsLeft}s`}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                {gapMeta ? (
+                  <NeuProgressBar progress={gapMeta.keptPct / 100} color={gapMeta.barColor} height={5} />
+                ) : ttlProgress !== null ? (
+                  <NeuProgressBar
+                    progress={ttlProgress}
+                    color={isQuoteExpired ? Palette.warning : Palette.accent}
+                    height={5}
+                  />
+                ) : null}
               </View>
             </View>
 
-            {/* Focal Hero Card — Position-Sized Exit Truth */}
-            <NeuSurface depth="raised" style={styles.heroCard}>
-              <View style={styles.rowBetween}>
-                <Text style={Typography.caption}>Position-Sized Exit Truth</Text>
-                {quoteSecondsLeft !== null ? (
-                  <Pressable
-                    onPress={() => {
-                      triggerLightHaptic()
-                      void refetch()
-                    }}
-                    disabled={isFetching}
-                    hitSlop={14}
-                    accessibilityRole="button"
-                  >
-                    <Text
-                      style={[
-                        Typography.caption,
-                        TabularNums,
-                        {
-                          color: isQuoteExpired ? Palette.warning : Palette.textSecondary,
-                        },
-                      ]}
-                    >
-                      {isQuoteExpired
-                        ? isFetching
-                          ? 'Quote expired — refreshing...'
-                          : 'Quote expired — tap to refresh'
-                        : `Quote TTL ${quoteSecondsLeft}s`}
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-
-              {ttlProgress !== null ? (
-                <NeuProgressBar
-                  progress={ttlProgress}
-                  color={
-                    isQuoteExpired
-                      ? Palette.warning
-                      : quoteSecondsLeft !== null && quoteSecondsLeft <= 10
-                        ? Palette.warning
-                        : Palette.accent
-                  }
-                />
-              ) : null}
-
-              <View style={styles.heroFigureBlock}>
-                <Text style={Typography.caption}>Full-Position Quote</Text>
-                <Text style={[Typography.display, TabularNums]}>
-                  {holding.executableOutUi !== null
-                    ? formatTokenAmount(holding.executableOutUi, holding.outputSymbol)
-                    : '—'}
+            {/* Two-Tile Key Figures (matches reference middle screen) */}
+            <View style={styles.statGrid}>
+              <NeuSurface depth="raised" radius={Radii.lg} style={styles.statTile}>
+                <Text style={[Typography.title, TabularNums]} numberOfLines={1} adjustsFontSizeToFit>
+                  {holding.referenceValueUsd !== null
+                    ? formatUsd(holding.referenceValueUsd)
+                    : formatUsd(holding.referencePriceUsd)}
                 </Text>
-                <Text style={[Typography.body, TabularNums]}>
-                  {holding.executableValueUsd !== null
-                    ? `≈ ${formatUsd(holding.executableValueUsd)}`
-                    : holding.statusReason || holding.status}
+                <Text style={Typography.label}>Paper value</Text>
+              </NeuSurface>
+
+              <NeuSurface depth="raised" radius={Radii.lg} style={styles.statTile}>
+                <Text style={[Typography.title, TabularNums]} numberOfLines={1} adjustsFontSizeToFit>
+                  {minSummaryDisplay}
                 </Text>
-                {gapDescription ? (
-                  <Text style={[Typography.bodyStrong, { color: gapColor, marginTop: Spacing.xs }]}>
-                    {gapDescription}
-                  </Text>
-                ) : null}
-              </View>
+                <Text style={Typography.label}>Min guaranteed</Text>
+              </NeuSurface>
+            </View>
 
-              <View style={styles.hairlineDivider} />
-
-              <View style={styles.breakdownList}>
-                <View style={styles.breakdownRow}>
-                  <View style={styles.breakdownLabelCol}>
-                    <Text style={Typography.caption}>CoinGecko Reference</Text>
-                    <Text style={[Typography.caption, TabularNums]}>
-                      {holding.referencePriceUsd !== null
-                        ? `${formatUsd(holding.referencePriceUsd)} / token`
-                        : 'Missing reference price'}
-                    </Text>
-                  </View>
-                  <Text style={[Typography.bodyStrong, TabularNums]}>
-                    {holding.referenceValueUsd !== null
-                      ? formatUsd(holding.referenceValueUsd)
-                      : formatUsd(holding.referencePriceUsd)}
-                  </Text>
-                </View>
-
-                <View style={styles.breakdownRow}>
-                  <Text style={Typography.caption}>Minimum {holding.outputSymbol} Received</Text>
-                  <Text style={[Typography.bodyStrong, TabularNums]}>
-                    {holding.minOutRaw ? formatExactRawTokenAmount(holding.minOutRaw, 6, holding.outputSymbol) : '—'}
-                  </Text>
-                </View>
-              </View>
-
-              {holding.routeLabels.length > 0 ? (
-                <Text style={Typography.caption}>
-                  Route: {holding.routeLabels.join(' → ')} · Quotes are estimates until executed on-chain.
-                </Text>
-              ) : null}
-            </NeuSurface>
-
-            {/* Pinned Pool Reserve Watch (-20%) — Flat section with progressive disclosure */}
-            <View style={styles.poolSection}>
+            {/* Pool Liquidity Card */}
+            <NeuSurface depth="raised" radius={Radii.lg} style={styles.poolCard}>
               <View style={styles.rowBetween}>
                 <View style={styles.poolHeaderCol}>
-                  <Text style={Typography.bodyStrong}>Pinned Pool Reserve Watch (-20%)</Text>
-                  {holding.pinnedPool ? (
-                    <Text style={Typography.caption} numberOfLines={1}>
-                      {holding.pinnedPool.poolName || 'Primary Pool'} (
-                      {formatShortAddress(holding.pinnedPool.poolAddress)})
-                    </Text>
-                  ) : null}
+                  <Text style={Typography.subtitle}>Pool Liquidity</Text>
+                  <Text style={Typography.label}>Alert on -20% drop</Text>
                 </View>
 
                 <NeuButton
                   variant="toggle"
                   selected={holding.watch.isWatched}
                   loading={isTogglingWatch}
-                  label={holding.watch.isWatched ? 'Watching' : 'Watch -20%'}
+                  label={holding.watch.isWatched ? 'Watching' : 'Watch'}
                   leftSlot={
-                    holding.watch.isWatched ? <NeuIcon name="check" color={Palette.accent} size={13} /> : undefined
+                    holding.watch.isWatched ? <NeuIcon name="check" color={Palette.accent} size={14} /> : undefined
                   }
                   onPress={() => void handleToggleWatch()}
                   style={styles.watchToggle}
@@ -502,141 +561,176 @@ export default function HoldingDetailScreen() {
                 <>
                   {holding.pinnedPool.baselineResetReason ? (
                     <NeuBanner tone="warning">
-                      <Text style={[Typography.body, { color: Palette.textPrimary }]}>
+                      <Text style={[Typography.label, { color: Palette.textPrimary }]}>
                         {holding.pinnedPool.baselineResetReason}
                       </Text>
                     </NeuBanner>
                   ) : null}
 
-                  <View style={styles.reserveCols}>
-                    <View style={styles.reserveCol}>
-                      <Text style={Typography.caption}>Current USD Reserve</Text>
-                      <Text style={[Typography.title, TabularNums]}>
+                  <View style={styles.rowBetween}>
+                    <View style={styles.reserveStatCol}>
+                      <Text style={[Typography.heading, TabularNums]}>
                         {formatUsd(holding.pinnedPool.currentReserveUsd)}
                       </Text>
-                      <Text style={[Typography.caption, TabularNums]}>
-                        Checked {formatTimestamp(holding.pinnedPool.lastCheckedAt)}
-                      </Text>
+                      <Text style={Typography.label}>Current pool reserve</Text>
                     </View>
-                    <View style={styles.reserveCol}>
-                      <Text style={Typography.caption}>Baseline Reserve</Text>
-                      <Text style={[Typography.title, TabularNums]}>
-                        {formatUsd(holding.pinnedPool.baselineReserveUsd)}
-                      </Text>
-                      <Text style={[Typography.caption, TabularNums]}>
-                        Since {formatTimestamp(holding.pinnedPool.baselineAt)}
-                      </Text>
-                    </View>
-                  </View>
 
-                  {holding.pinnedPool.reserveChangePct !== null ? (
-                    <Text style={[Typography.body, TabularNums]}>
-                      This pool&apos;s USD reserve changed by{' '}
+                    {holding.pinnedPool.reserveChangePct !== null ? (
                       <Text
-                        style={{
-                          color:
-                            holding.pinnedPool.reserveChangePct <= -15
-                              ? Palette.error
-                              : holding.pinnedPool.reserveChangePct < 0
-                                ? Palette.warning
-                                : Palette.success,
-                          fontWeight: '600',
-                        }}
+                        style={[
+                          Typography.subtitle,
+                          TabularNums,
+                          {
+                            color:
+                              reserveDeltaTone === 'danger'
+                                ? Palette.error
+                                : reserveDeltaTone === 'warn'
+                                  ? Palette.warning
+                                  : Palette.accent,
+                          },
+                        ]}
                       >
-                        {holding.pinnedPool.reserveChangePct.toFixed(1)}%
-                      </Text>{' '}
-                      since {formatTimestamp(holding.pinnedPool.baselineAt)}.
-                    </Text>
-                  ) : null}
-
-                  {holding.reserveHistory.length > 0 ? (
-                    <View style={styles.disclosureWrap}>
-                      <NeuDisclosure
-                        title={`Recent Reserve Snapshots (${holding.reserveHistory.length})`}
-                        expanded={showReserveHistory}
-                        onToggle={() => setShowReserveHistory((v) => !v)}
-                      >
-                        <View style={styles.historyList}>
-                          {holding.reserveHistory
-                            .slice(-5)
-                            .reverse()
-                            .map((snap, idx, arr) => (
-                              <View
-                                key={`${snap.capturedAt}-${idx}`}
-                                style={[styles.historyRow, idx < arr.length - 1 && styles.historyRowDivider]}
-                              >
-                                <Text style={[Typography.caption, TabularNums]}>
-                                  {formatTimestamp(snap.capturedAt)}
-                                </Text>
-                                <Text style={[Typography.caption, TabularNums, { color: Palette.textPrimary }]}>
-                                  {formatUsd(snap.reserveUsd)}
-                                </Text>
-                              </View>
-                            ))}
-                        </View>
-                      </NeuDisclosure>
-                    </View>
-                  ) : null}
+                        {`${holding.pinnedPool.reserveChangePct > 0 ? '+' : ''}${holding.pinnedPool.reserveChangePct.toFixed(1)}%`}
+                      </Text>
+                    ) : null}
+                  </View>
                 </>
               ) : (
-                <Text style={Typography.body}>No CoinGecko liquidity pool pinned yet for this mint.</Text>
+                <Text style={Typography.body}>No liquidity pool tracked yet.</Text>
               )}
-            </View>
+            </NeuSurface>
 
             {statusBanner ? (
               <NeuBanner tone="info">
-                <Text style={[Typography.body, { color: Palette.textPrimary }]}>{statusBanner}</Text>
+                <Text style={[Typography.bodyStrong, { color: Palette.textPrimary }]}>{statusBanner}</Text>
               </NeuBanner>
             ) : null}
 
             {errorBanner ? (
               <NeuBanner tone="error">
-                <Text style={[Typography.body, { color: Palette.textPrimary }]}>{errorBanner}</Text>
+                <Text style={[Typography.bodyStrong, { color: Palette.textPrimary }]}>{errorBanner}</Text>
               </NeuBanner>
             ) : null}
 
-            {/* Single Primary Exit CTA */}
-            <View style={styles.ctaSection}>
-              {isDemoView ? (
-                <View style={styles.demoNotice}>
-                  <Text style={Typography.body}>
-                    Viewing Demo Wallet read-only quote. Connect a funded wallet holding {holding.symbol} to execute a
-                    live mainnet exit.
-                  </Text>
-                  {!account ? (
-                    <NeuButton variant="primary" label="Connect Wallet" onPress={() => void connect()} />
+            {/* Collapsible Technical & Pool History Details */}
+            <NeuSurface depth="inset" radius={Radii.lg} style={styles.detailsCard}>
+              <NeuDisclosure
+                title="Quote & pool details"
+                expanded={showDetails}
+                onToggle={() => setShowDetails((v) => !v)}
+              >
+                <View style={styles.detailsList}>
+                  {holding.referencePriceUsd !== null ? (
+                    <View style={styles.detailRow}>
+                      <Text style={Typography.label}>Spot price</Text>
+                      <Text style={[Typography.bodyStrong, TabularNums]}>{formatUsd(holding.referencePriceUsd)}</Text>
+                    </View>
+                  ) : null}
+                  {holding.executableValueUsd !== null ? (
+                    <View style={styles.detailRow}>
+                      <Text style={Typography.label}>Quote USD value</Text>
+                      <Text style={[Typography.bodyStrong, TabularNums]}>{formatUsd(holding.executableValueUsd)}</Text>
+                    </View>
+                  ) : null}
+                  {holding.routeLabels.length > 0 ? (
+                    <View style={styles.detailRow}>
+                      <Text style={Typography.label}>Route</Text>
+                      <Text style={Typography.bodyStrong} numberOfLines={1}>
+                        {holding.routeLabels.join(' → ')}
+                      </Text>
+                    </View>
+                  ) : null}
+                  <View style={styles.detailRow}>
+                    <Text style={Typography.label}>Token mint</Text>
+                    <Text style={[Typography.bodyStrong, TabularNums]}>{formatShortAddress(holding.mint, 6)}</Text>
+                  </View>
+                  {holding.pinnedPool ? (
+                    <>
+                      <View style={styles.detailRow}>
+                        <Text style={Typography.label}>Pool</Text>
+                        <Text style={Typography.bodyStrong} numberOfLines={1}>
+                          {holding.pinnedPool.poolName || formatShortAddress(holding.pinnedPool.poolAddress)}
+                        </Text>
+                      </View>
+                      <View style={styles.detailRow}>
+                        <Text style={Typography.label}>Baseline reserve</Text>
+                        <Text style={[Typography.bodyStrong, TabularNums]}>
+                          {formatUsd(holding.pinnedPool.baselineReserveUsd)}
+                        </Text>
+                      </View>
+                      <View style={styles.detailRow}>
+                        <Text style={Typography.label}>Last checked</Text>
+                        <Text style={[Typography.label, TabularNums, { color: Palette.textPrimary }]}>
+                          {formatTimestamp(holding.pinnedPool.lastCheckedAt)}
+                        </Text>
+                      </View>
+                    </>
+                  ) : null}
+
+                  {holding.reserveHistory.length > 0 ? (
+                    <View style={styles.historyBlock}>
+                      <Text style={[Typography.label, styles.historyHeading]}>Recent reserve snapshots</Text>
+                      {holding.reserveHistory
+                        .slice(-5)
+                        .reverse()
+                        .map((snap, idx, arr) => (
+                          <View
+                            key={`${snap.capturedAt}-${idx}`}
+                            style={[styles.historyRow, idx < arr.length - 1 && styles.historyRowDivider]}
+                          >
+                            <Text style={[Typography.label, TabularNums]}>{formatTimestamp(snap.capturedAt)}</Text>
+                            <Text style={[Typography.bodyStrong, TabularNums]}>{formatUsd(snap.reserveUsd)}</Text>
+                          </View>
+                        ))}
+                    </View>
                   ) : null}
                 </View>
-              ) : !account ? (
-                <NeuButton variant="primary" label="Connect Wallet to Exit Position" onPress={() => void connect()} />
-              ) : BigInt(holding.spendableRaw || '0') === 0n ? (
-                <Text style={Typography.body}>
-                  Connected wallet holds 0 spendable {holding.symbol}. Connect a funded wallet holding {holding.symbol}{' '}
-                  to execute a mainnet exit.
-                </Text>
-              ) : (
-                <NeuButton
-                  variant="primary"
-                  disabled={!canExit}
-                  label={
-                    canExit
-                      ? `Exit 100% ${holding.symbol} → ${holding.outputSymbol}`
-                      : isQuoteExpired
-                        ? 'Quote Expired — Tap Timer Above to Refresh'
-                        : holding.statusReason || 'Quote Unavailable'
-                  }
-                  onPress={openConfirmModal}
-                  testID="open-exit-confirm"
-                />
-              )}
-            </View>
+              </NeuDisclosure>
+            </NeuSurface>
 
             <CoinGeckoAttribution compact />
           </NeuStateReveal>
         )}
       </ScrollView>
 
-      {/* Pre-Sign Confirmation Sheet (bound to snapshotted reviewed quote) */}
+      {/* Sticky Bottom Luminous Pill CTA */}
+      {holding ? (
+        <View style={styles.stickyFooter}>
+          {isDemoView ? (
+            <View style={styles.demoFooter}>
+              <Text style={Typography.label}>Demo preview (read-only)</Text>
+              {!account ? (
+                <NeuButton
+                  variant="primary"
+                  label="Connect Wallet"
+                  onPress={() => void connect()}
+                  style={styles.fullWidthBtn}
+                />
+              ) : null}
+            </View>
+          ) : !account ? (
+            <NeuButton variant="primary" label="Connect Wallet to Exit" onPress={() => void connect()} />
+          ) : BigInt(holding.spendableRaw || '0') === 0n ? (
+            <Text style={[Typography.body, styles.centerText]}>No spendable {holding.symbol} in this wallet.</Text>
+          ) : (
+            <NeuButton
+              variant="primary"
+              disabled={!canExit}
+              label={
+                canExit
+                  ? `Exit 100% ${holding.symbol} → ${holding.outputSymbol}`
+                  : isQuoteExpired
+                    ? 'Quote Expired — Tap Refresh'
+                    : holding.statusReason || 'Quote Unavailable'
+              }
+              onPress={openConfirmModal}
+              testID="open-exit-confirm"
+            />
+          )}
+        </View>
+      ) : null}
+
+      {/* Pre-Sign Confirmation Sheet */}
       <Modal
         visible={Boolean(reviewedQuote)}
         transparent
@@ -655,43 +749,48 @@ export default function HoldingDetailScreen() {
           />
           <NeuSurface depth="raised" radius={Radii.sheet} style={styles.modalSheet}>
             <View style={styles.sheetHandle} />
-            <Text style={Typography.title}>Confirm Mainnet Exit</Text>
-            <Text style={Typography.body}>
-              Transaction is built and preflight-simulated right after you tap Confirm, enforcing at least your reviewed
-              minimum received.
-            </Text>
+            <Text style={Typography.title}>Confirm Exit</Text>
 
             {reviewedQuote ? (
-              <View style={styles.modalDetails}>
-                <View style={[styles.rowBetween, styles.modalDetailRow]}>
-                  <Text style={Typography.caption}>Selling (100% spendable)</Text>
-                  <Text style={[Typography.bodyStrong, TabularNums]}>
+              <NeuSurface depth="inset" radius={Radii.lg} style={styles.modalSummaryCard}>
+                <View style={styles.modalDetailRow}>
+                  <Text style={Typography.body}>Selling</Text>
+                  <Text style={[Typography.subtitle, TabularNums]}>
                     {formatTokenAmount(reviewedQuote.spendableUi, reviewedQuote.symbol)}
                   </Text>
                 </View>
-                <View style={[styles.rowBetween, styles.modalDetailRow]}>
-                  <Text style={Typography.caption}>Estimated Output</Text>
-                  <Text style={[Typography.bodyStrong, TabularNums]}>
+                <View style={styles.hairlineDivider} />
+                <View style={styles.modalDetailRow}>
+                  <Text style={Typography.body}>Estimated</Text>
+                  <Text style={[Typography.subtitle, TabularNums]}>
                     {formatTokenAmount(reviewedQuote.executableOutUi, reviewedQuote.outputSymbol)}
                   </Text>
                 </View>
-                <View style={[styles.rowBetween, styles.modalDetailRow]}>
-                  <Text style={Typography.caption}>Minimum Received (1.5% slip)</Text>
-                  <Text style={[Typography.bodyStrong, TabularNums]}>
-                    {formatExactRawTokenAmount(reviewedQuote.minOutRaw, 6, reviewedQuote.outputSymbol)}
+                <View style={styles.hairlineDivider} />
+                <View style={styles.modalDetailRow}>
+                  <Text style={Typography.body}>Minimum</Text>
+                  <Text style={[Typography.subtitle, TabularNums]}>
+                    {formatExactRawTokenAmount(
+                      reviewedQuote.minOutRaw,
+                      getOutputMintDecimals(reviewedQuote.outputSymbol),
+                      reviewedQuote.outputSymbol,
+                    )}
                   </Text>
                 </View>
-                <View style={styles.rowBetween}>
-                  <Text style={Typography.caption}>Platform / Priority Fee Cap</Text>
-                  <Text style={[Typography.bodyStrong, TabularNums]}>0 bps · ≤ 0.001 SOL</Text>
+                <View style={styles.hairlineDivider} />
+                <View style={styles.modalDetailRow}>
+                  <Text style={Typography.body}>Fees</Text>
+                  <Text style={[Typography.bodyStrong, TabularNums]}>0% app · ≤ 0.001 SOL</Text>
                 </View>
-              </View>
+              </NeuSurface>
             ) : null}
+
+            <Text style={Typography.label}>Simulated before signing. Fails safely if payout drops below minimum.</Text>
 
             {isReviewedExpired ? (
               <NeuBanner tone="error">
-                <Text style={[Typography.body, { color: Palette.textPrimary }]}>
-                  Reviewed quote expired. Close and refresh before confirming.
+                <Text style={[Typography.bodyStrong, { color: Palette.textPrimary }]}>
+                  Quote expired. Close and refresh first.
                 </Text>
               </NeuBanner>
             ) : null}
@@ -726,10 +825,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: Palette.surface,
   },
+  scroll: {
+    flex: 1,
+  },
   content: {
     paddingHorizontal: Spacing.screen,
     paddingTop: Spacing.sm,
-    paddingBottom: Spacing.xl,
+    paddingBottom: Spacing.lg,
   },
   loadedWrap: {
     gap: Spacing.lg,
@@ -740,13 +842,22 @@ const styles = StyleSheet.create({
   skeletonCol: {
     gap: Spacing.sm,
   },
-  tokenHeaderSection: {
+  tokenIdentity: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: Spacing.md,
+    flex: 1,
+    minWidth: 0,
   },
   tokenTitleWrap: {
     flex: 1,
     minWidth: 0,
     gap: 2,
+  },
+  symbolRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
   },
   rowBetween: {
     flexDirection: 'row',
@@ -754,44 +865,38 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: Spacing.md,
   },
-  balanceRow: {
-    flexDirection: 'row',
+  heroCenter: {
     alignItems: 'center',
-    justifyContent: 'space-between',
+    paddingVertical: Spacing.sm,
+    gap: Spacing.sm,
+  },
+  heroNumber: {
+    textAlign: 'center',
+  },
+  heroPill: {
+    alignSelf: 'center',
+  },
+  meterBlock: {
+    width: '100%',
+    paddingTop: Spacing.sm,
+    gap: Spacing.sm,
+  },
+  statGrid: {
+    flexDirection: 'row',
     gap: Spacing.md,
-    paddingTop: Spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: Palette.hairline,
   },
-  heroCard: {
-    padding: Spacing.screen,
-    gap: Spacing.base,
-  },
-  heroFigureBlock: {
-    gap: Spacing.xs,
+  statTile: {
+    flex: 1,
+    padding: Spacing.base,
+    gap: 4,
   },
   hairlineDivider: {
     height: StyleSheet.hairlineWidth,
     backgroundColor: Palette.hairline,
   },
-  breakdownList: {
-    gap: Spacing.md,
-  },
-  breakdownRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.md,
-  },
-  breakdownLabelCol: {
-    gap: 2,
-    flex: 1,
-  },
-  poolSection: {
+  poolCard: {
+    padding: Spacing.screen,
     gap: Spacing.base,
-    paddingTop: Spacing.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: Palette.hairline,
   },
   poolHeaderCol: {
     flex: 1,
@@ -801,20 +906,31 @@ const styles = StyleSheet.create({
   watchToggle: {
     flexShrink: 0,
   },
-  reserveCols: {
+  reserveStatCol: {
+    gap: 2,
+  },
+  detailsCard: {
+    paddingHorizontal: Spacing.base,
+    paddingVertical: Spacing.xs,
+  },
+  detailsList: {
+    gap: Spacing.md,
+    paddingBottom: Spacing.md,
+  },
+  detailRow: {
     flexDirection: 'row',
-    gap: Spacing.base,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.md,
   },
-  reserveCol: {
-    flex: 1,
-    gap: Spacing.xs,
-  },
-  disclosureWrap: {
+  historyBlock: {
+    paddingTop: Spacing.sm,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: Palette.hairline,
+    gap: Spacing.xs,
   },
-  historyList: {
-    paddingBottom: Spacing.xs,
+  historyHeading: {
+    marginBottom: Spacing.xs,
   },
   historyRow: {
     flexDirection: 'row',
@@ -826,11 +942,24 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: Palette.hairline,
   },
-  ctaSection: {
-    paddingTop: Spacing.xs,
+  stickyFooter: {
+    paddingHorizontal: Spacing.screen,
+    paddingTop: Spacing.md,
+    paddingBottom: Spacing.base,
+    backgroundColor: Palette.surface,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Palette.hairline,
   },
-  demoNotice: {
-    gap: Spacing.base,
+  demoFooter: {
+    gap: Spacing.sm,
+    alignItems: 'center',
+  },
+  fullWidthBtn: {
+    width: '100%',
+  },
+  centerText: {
+    textAlign: 'center',
+    paddingVertical: Spacing.sm,
   },
   retryBtn: {
     alignSelf: 'flex-start',
@@ -852,22 +981,22 @@ const styles = StyleSheet.create({
     gap: Spacing.base,
   },
   sheetHandle: {
-    width: 36,
+    width: 40,
     height: 4,
     borderRadius: Radii.pill,
-    backgroundColor: Palette.hairline,
+    backgroundColor: Palette.borderStrong,
     alignSelf: 'center',
     marginBottom: Spacing.xs,
   },
-  modalDetails: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: Palette.hairline,
-    paddingVertical: Spacing.md,
+  modalSummaryCard: {
+    padding: Spacing.base,
     gap: Spacing.md,
   },
   modalDetailRow: {
-    minHeight: TouchTarget.minHeight / 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.md,
   },
   modalButtonRow: {
     flexDirection: 'row',

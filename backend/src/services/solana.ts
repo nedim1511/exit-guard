@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { SOL_MINT } from '../config';
 import {
   getAssociatedTokenAddressSync,
   TOKEN_2022_PROGRAM_ID,
@@ -328,17 +329,6 @@ export class SolanaService {
       }
     }
 
-    const preOut = sumOwnerMintBalance(
-      tx.meta.preTokenBalances,
-      params.walletPubkey,
-      params.outputMint
-    );
-    const postOut = sumOwnerMintBalance(
-      tx.meta.postTokenBalances,
-      params.walletPubkey,
-      params.outputMint
-    );
-
     const preIn = sumOwnerMintBalance(
       tx.meta.preTokenBalances,
       params.walletPubkey,
@@ -350,8 +340,57 @@ export class SolanaService {
       params.inputMint
     );
 
-    const creditedRaw = postOut.raw >= preOut.raw ? postOut.raw - preOut.raw : 0n;
     const spentRaw = preIn.raw >= postIn.raw ? preIn.raw - postIn.raw : 0n;
+
+    let creditedRaw = 0n;
+    let outputDecimals = 6;
+
+    if (params.outputMint === SOL_MINT) {
+      outputDecimals = 9;
+      const preWsol = sumOwnerMintBalance(
+        tx.meta.preTokenBalances,
+        params.walletPubkey,
+        params.outputMint
+      );
+      const postWsol = sumOwnerMintBalance(
+        tx.meta.postTokenBalances,
+        params.walletPubkey,
+        params.outputMint
+      );
+      const wsolDelta = postWsol.raw > preWsol.raw ? postWsol.raw - preWsol.raw : 0n;
+
+      const ownerIdx = staticKeys.indexOf(params.walletPubkey);
+      let nativeDelta = 0n;
+      if (
+        ownerIdx >= 0 &&
+        tx.meta.preBalances &&
+        tx.meta.postBalances &&
+        ownerIdx < tx.meta.preBalances.length &&
+        ownerIdx < tx.meta.postBalances.length
+      ) {
+        const preLamports = BigInt(tx.meta.preBalances[ownerIdx]);
+        const postLamports = BigInt(tx.meta.postBalances[ownerIdx]);
+        const feeLamports = ownerIdx === 0 ? BigInt(tx.meta.fee ?? 0) : 0n;
+        const grossOut = postLamports + feeLamports;
+        if (grossOut > preLamports) {
+          nativeDelta = grossOut - preLamports;
+        }
+      }
+      creditedRaw = wsolDelta > 0n ? wsolDelta : nativeDelta;
+    } else {
+      const preOut = sumOwnerMintBalance(
+        tx.meta.preTokenBalances,
+        params.walletPubkey,
+        params.outputMint
+      );
+      const postOut = sumOwnerMintBalance(
+        tx.meta.postTokenBalances,
+        params.walletPubkey,
+        params.outputMint
+      );
+      creditedRaw = postOut.raw >= preOut.raw ? postOut.raw - preOut.raw : 0n;
+      outputDecimals = postOut.decimals || preOut.decimals || 6;
+    }
 
     if (spentRaw <= 0n || creditedRaw <= 0n) {
       return {
@@ -363,8 +402,6 @@ export class SolanaService {
         blockTime: tx.blockTime ?? null,
       };
     }
-
-    const outputDecimals = postOut.decimals || preOut.decimals || 6;
 
     return {
       status: 'confirmed',

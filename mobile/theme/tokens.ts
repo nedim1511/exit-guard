@@ -1,29 +1,42 @@
 import type { TextStyle, ViewStyle } from 'react-native'
 
 export const Palette = {
-  surface: '#20232A',
-  surfaceInset: '#1B1E24',
-  surfaceElevated: '#242830',
-  scrim: 'rgba(10, 12, 16, 0.72)',
-  hairline: 'rgba(255, 255, 255, 0.06)',
-  rimLight: 'rgba(255, 255, 255, 0.045)',
+  /** Deep obsidian canvas */
+  surface: '#090D10',
+  /** Matte dark glass card surface */
+  card: '#13181E',
+  cardPressed: '#1A2129',
+  /** Subtle recessed wells & tracks */
+  surfaceInset: '#0E1318',
+  surfaceElevated: '#1A212A',
+  scrim: 'rgba(4, 7, 10, 0.82)',
 
-  textPrimary: '#ECEFF4',
-  textSecondary: '#A3ACB9',
-  textMuted: '#8590A0',
-  textOnAccent: '#12161E',
+  border: 'rgba(255, 255, 255, 0.075)',
+  borderStrong: 'rgba(255, 255, 255, 0.14)',
+  hairline: 'rgba(255, 255, 255, 0.065)',
 
-  accent: '#6BA8FF',
-  accentSubtle: 'rgba(107, 168, 255, 0.14)',
+  textPrimary: '#F7FAF8',
+  textSecondary: '#98A4AD',
+  textMuted: '#68747E',
+  textOnAccent: '#06170D',
 
-  success: '#47C98A',
-  successSubtle: 'rgba(71, 201, 138, 0.13)',
+  /** Luminous emerald-mint primary accent */
+  accent: '#5EE08D',
+  accentPressed: '#49CC79',
+  accentSubtle: 'rgba(94, 224, 141, 0.14)',
+  accentBorder: 'rgba(94, 224, 141, 0.34)',
 
-  warning: '#E6A845',
-  warningSubtle: 'rgba(230, 168, 69, 0.13)',
+  success: '#5EE08D',
+  successSubtle: 'rgba(94, 224, 141, 0.14)',
+  successBorder: 'rgba(94, 224, 141, 0.32)',
 
-  error: '#EA6B78',
-  errorSubtle: 'rgba(234, 107, 120, 0.14)',
+  warning: '#F5B841',
+  warningSubtle: 'rgba(245, 184, 65, 0.15)',
+  warningBorder: 'rgba(245, 184, 65, 0.32)',
+
+  error: '#F46A78',
+  errorSubtle: 'rgba(244, 106, 120, 0.15)',
+  errorBorder: 'rgba(244, 106, 120, 0.32)',
 } as const
 
 export const Spacing = {
@@ -37,50 +50,83 @@ export const Spacing = {
 } as const
 
 export const Radii = {
-  md: 16,
-  lg: 20,
-  sheet: 24,
+  sm: 12,
+  md: 18,
+  lg: 24,
+  sheet: 28,
   pill: 999,
 } as const
 
 export const TouchTarget = {
   minHeight: 48,
+  primaryHeight: 56,
 } as const
 
-export const Typography: Record<'display' | 'title' | 'bodyStrong' | 'body' | 'caption', TextStyle> = {
-  display: {
-    fontSize: 32,
-    lineHeight: 38,
+export const Typography: Record<
+  'hero' | 'display' | 'heading' | 'title' | 'subtitle' | 'bodyStrong' | 'body' | 'label' | 'caption',
+  TextStyle
+> = {
+  hero: {
+    fontSize: 42,
+    lineHeight: 48,
     fontWeight: '700',
-    letterSpacing: -0.8,
+    letterSpacing: -1.2,
+    color: Palette.textPrimary,
+  },
+  display: {
+    fontSize: 36,
+    lineHeight: 42,
+    fontWeight: '700',
+    letterSpacing: -0.9,
+    color: Palette.textPrimary,
+  },
+  heading: {
+    fontSize: 26,
+    lineHeight: 32,
+    fontWeight: '700',
+    letterSpacing: -0.5,
     color: Palette.textPrimary,
   },
   title: {
-    fontSize: 20,
-    lineHeight: 26,
+    fontSize: 21,
+    lineHeight: 27,
+    fontWeight: '700',
+    letterSpacing: -0.35,
+    color: Palette.textPrimary,
+  },
+  subtitle: {
+    fontSize: 18,
+    lineHeight: 24,
     fontWeight: '600',
-    letterSpacing: -0.3,
+    letterSpacing: -0.2,
     color: Palette.textPrimary,
   },
   bodyStrong: {
-    fontSize: 15,
-    lineHeight: 21,
+    fontSize: 16,
+    lineHeight: 22,
     fontWeight: '600',
     letterSpacing: -0.1,
     color: Palette.textPrimary,
   },
   body: {
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 16,
+    lineHeight: 23,
     fontWeight: '400',
     letterSpacing: 0,
     color: Palette.textSecondary,
   },
-  caption: {
-    fontSize: 12,
-    lineHeight: 16,
+  label: {
+    fontSize: 14,
+    lineHeight: 19,
     fontWeight: '500',
-    letterSpacing: 0.2,
+    letterSpacing: 0,
+    color: Palette.textSecondary,
+  },
+  caption: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '500',
+    letterSpacing: 0.1,
     color: Palette.textMuted,
   },
 }
@@ -91,107 +137,46 @@ export const TabularNums: TextStyle = {
 
 export type DepthLevel = 'raised' | 'flat' | 'inset'
 
-/**
- * Exactly three neumorphic depth tokens driven by a single top-left light source.
- * Uses native React Native 0.88 CSS boxShadow (no third-party shadow dependencies).
- */
 export const Depth: Record<DepthLevel, ViewStyle> = {
   raised: {
-    backgroundColor: Palette.surface,
-    boxShadow: [
-      {
-        offsetX: -5,
-        offsetY: -5,
-        blurRadius: 12,
-        spreadDistance: 0,
-        color: 'rgba(255, 255, 255, 0.055)',
-      },
-      {
-        offsetX: 6,
-        offsetY: 6,
-        blurRadius: 14,
-        spreadDistance: 0,
-        color: 'rgba(7, 9, 13, 0.68)',
-      },
-    ],
+    backgroundColor: Palette.card,
+    borderWidth: 1,
+    borderColor: Palette.border,
   },
   flat: {
     backgroundColor: 'transparent',
   },
   inset: {
     backgroundColor: Palette.surfaceInset,
-    boxShadow: [
-      {
-        offsetX: 4,
-        offsetY: 4,
-        blurRadius: 8,
-        spreadDistance: 0,
-        color: 'rgba(7, 9, 13, 0.72)',
-        inset: true,
-      },
-      {
-        offsetX: -3,
-        offsetY: -3,
-        blurRadius: 7,
-        spreadDistance: 0,
-        color: 'rgba(255, 255, 255, 0.045)',
-        inset: true,
-      },
-    ],
+    borderWidth: 1,
+    borderColor: Palette.hairline,
   },
 }
 
-/**
- * Single-primary-action-per-screen raised accent surface with a restrained accent glow.
- */
 export const RaisedAccentDepth: ViewStyle = {
   backgroundColor: Palette.accent,
   boxShadow: [
     {
-      offsetX: -4,
-      offsetY: -4,
-      blurRadius: 10,
-      spreadDistance: 0,
-      color: 'rgba(255, 255, 255, 0.06)',
-    },
-    {
-      offsetX: 5,
-      offsetY: 6,
-      blurRadius: 14,
-      spreadDistance: 0,
-      color: 'rgba(7, 9, 13, 0.65)',
-    },
-    {
       offsetX: 0,
-      offsetY: 4,
-      blurRadius: 18,
-      spreadDistance: -2,
-      color: 'rgba(107, 168, 255, 0.24)',
+      offsetY: 8,
+      blurRadius: 24,
+      spreadDistance: -4,
+      color: 'rgba(94, 224, 141, 0.36)',
     },
   ],
 }
 
 export const PressedAccentDepth: ViewStyle = {
-  backgroundColor: '#5B98EE',
-  boxShadow: [
-    {
-      offsetX: 3,
-      offsetY: 3,
-      blurRadius: 7,
-      spreadDistance: 0,
-      color: 'rgba(12, 24, 48, 0.45)',
-      inset: true,
-    },
-  ],
+  backgroundColor: Palette.accentPressed,
 }
 
 export const Motion = {
-  pressInMs: 120,
-  stateMs: 220,
-  sheetMs: 260,
+  pressInMs: 100,
+  stateMs: 200,
+  sheetMs: 240,
   releaseSpring: {
-    damping: 18,
-    stiffness: 260,
+    damping: 20,
+    stiffness: 280,
     mass: 0.8,
   },
 } as const

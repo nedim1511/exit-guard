@@ -1,31 +1,25 @@
-import { fireEvent } from '@testing-library/react-native';
-import React from 'react';
-import { Pressable, Text } from 'react-native';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import HomeScreen from '@/app/index';
-import { renderWithProviders, TEST_ADDRESS } from '@/test/test-utils';
+import { fireEvent } from '@testing-library/react-native'
+import React from 'react'
+import { Pressable, Text } from 'react-native'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import HomeScreen from '@/app/index'
+import { renderWithProviders, TEST_ADDRESS } from '@/test/test-utils'
 
-const mockPush = vi.fn();
+const mockPush = vi.fn()
 vi.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush }),
-}));
+}))
 
 vi.mock('@solana-mobile/seeker-connect-react-native', () => ({
   SeekerConnectError: class extends Error {
-    code = 'wallet-error';
+    code = 'wallet-error'
   },
-  SeekerConnectButton: ({
-    onPress,
-    testID,
-  }: {
-    onPress?: () => void;
-    testID?: string;
-  }) => (
+  SeekerConnectButton: ({ onPress, testID }: { onPress?: () => void; testID?: string }) => (
     <Pressable onPress={onPress} testID={testID} accessibilityRole="button">
       <Text>Connect with Seeker</Text>
     </Pressable>
   ),
-}));
+}))
 
 const walletMock = vi.hoisted(() => ({
   current: {
@@ -33,11 +27,11 @@ const walletMock = vi.hoisted(() => ({
     connect: vi.fn(),
     disconnect: vi.fn(),
   },
-}));
+}))
 
 vi.mock('@/components/seeker-wallet-provider', () => ({
   useSeekerWallet: () => walletMock.current,
-}));
+}))
 
 const exitGuardsMock = vi.hoisted(() => ({
   current: {
@@ -47,22 +41,25 @@ const exitGuardsMock = vi.hoisted(() => ({
     setOutputMint: vi.fn(),
     demoMode: true,
     setDemoMode: vi.fn(),
+    isHydrating: false,
+    onboardingCompleted: true,
+    completeOnboarding: vi.fn(),
+    replayOnboarding: vi.fn(),
     isSessionVerified: false,
     isSigningSession: false,
     signSession: vi.fn(),
     clearSession: vi.fn(),
     pushStatusMessage: 'Local alerts ready',
     pushToken: null as string | null,
+    refreshPushSetup: vi.fn(),
     triggerLocalTestAlert: vi.fn().mockResolvedValue('notif-1'),
-    triggerRemoteTestAlert: vi
-      .fn()
-      .mockResolvedValue({ sent: false, provider: 'unconfigured' }),
+    triggerRemoteTestAlert: vi.fn().mockResolvedValue({ sent: false, provider: 'unconfigured' }),
   },
-}));
+}))
 
 vi.mock('@/components/exitguards-provider', () => ({
   useExitGuards: () => exitGuardsMock.current,
-}));
+}))
 
 const DEMO_SCAN_RESPONSE = vi.hoisted(() => ({
   walletPubkey: '95ddWCEqs7bX1vAPFXgAxNKmYkCvpQFiurCk4KWg2AST',
@@ -115,7 +112,7 @@ const DEMO_SCAN_RESPONSE = vi.hoisted(() => ({
       reserveHistory: [],
     },
   ],
-}));
+}))
 
 vi.mock('@/lib/api', () => ({
   fetchHealth: vi.fn().mockResolvedValue({ ok: true, service: 'exitguards-backend' }),
@@ -127,44 +124,73 @@ vi.mock('@/lib/api', () => ({
     returnedCount: 0,
     totalSplHoldings: 0,
   }),
-}));
+}))
 
 describe('HomeScreen', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    walletMock.current.account = undefined;
-    exitGuardsMock.current.demoMode = true;
-    exitGuardsMock.current.isSessionVerified = false;
-  });
+    vi.clearAllMocks()
+    walletMock.current.account = undefined
+    exitGuardsMock.current.demoMode = true
+    exitGuardsMock.current.isHydrating = false
+    exitGuardsMock.current.onboardingCompleted = true
+    exitGuardsMock.current.isSessionVerified = false
+  })
+
+  it('shows step-by-step onboarding on first launch and asks for notifications at the final step', async () => {
+    exitGuardsMock.current.onboardingCompleted = false
+    exitGuardsMock.current.demoMode = false
+
+    const screen = await renderWithProviders(<HomeScreen />)
+    expect(await screen.findByText('Paper prices can lie')).toBeTruthy()
+
+    await fireEvent.press(screen.getByTestId('onboarding-next'))
+    await fireEvent.press(screen.getByTestId('onboarding-next'))
+
+    const enableBtn = await screen.findByTestId('onboarding-enable-notifications')
+    await fireEvent.press(enableBtn)
+    expect(exitGuardsMock.current.refreshPushSetup).toHaveBeenCalledOnce()
+    expect(exitGuardsMock.current.completeOnboarding).toHaveBeenCalledOnce()
+  })
+
+  it('shows clean 2-option intro screen when disconnected and not in demo mode', async () => {
+    exitGuardsMock.current.demoMode = false
+
+    const screen = await renderWithProviders(<HomeScreen />)
+    expect(await screen.findByText('Exit Guards')).toBeTruthy()
+    expect(screen.getByText('Connect Wallet')).toBeTruthy()
+
+    await fireEvent.press(screen.getByTestId('view-demo-button'))
+    expect(exitGuardsMock.current.setDemoMode).toHaveBeenCalledWith(true)
+  })
 
   it('renders all 3 exit-truth numbers, CoinGecko attribution, and forwards demo context on local test alert', async () => {
-    const screen = await renderWithProviders(<HomeScreen />);
+    const screen = await renderWithProviders(<HomeScreen />)
 
-    expect(await screen.findByText('Blep')).toBeTruthy();
-    expect(screen.getByText('$2,855.55')).toBeTruthy();
-    expect(screen.getByText('2,418.75 USDC')).toBeTruthy();
-    expect(screen.getByText('2,382.46875 USDC')).toBeTruthy();
-    expect(screen.getByText(/Full-position quote is 15\.3% below reference/)).toBeTruthy();
-    expect(screen.getByText(/Market & pool data provided by/)).toBeTruthy();
+    expect(await screen.findByText('Blep')).toBeTruthy()
+    expect(screen.getByText('$2,855.55')).toBeTruthy()
+    expect(screen.getByText('2,418.75 USDC')).toBeTruthy()
+    expect(screen.getByText('2,382.47 USDC')).toBeTruthy()
+    expect(screen.getByText('-15.3% loss')).toBeTruthy()
+    expect(screen.getByText(/Data by/)).toBeTruthy()
 
-    await fireEvent.press(screen.getByText('Send Test Alert (Local)'));
+    await fireEvent.press(screen.getByText('Send Test Alert (Local)'))
     expect(exitGuardsMock.current.triggerLocalTestAlert).toHaveBeenCalledWith({
       mint: '5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupump',
       symbol: 'Blep',
       isDemo: true,
       wallet: '95ddWCEqs7bX1vAPFXgAxNKmYkCvpQFiurCk4KWg2AST',
-    });
-  });
+    })
+  })
 
   it('shows Sign Session (0 SOL Fee) when wallet is connected', async () => {
-    walletMock.current.account = { address: TEST_ADDRESS, label: 'Test Wallet' };
-    exitGuardsMock.current.demoMode = false;
+    walletMock.current.account = { address: TEST_ADDRESS, label: 'Test Wallet' }
+    exitGuardsMock.current.demoMode = false
 
-    const screen = await renderWithProviders(<HomeScreen />);
-    const signBtn = await screen.findByText('Sign Session (0 SOL Fee)');
-    expect(signBtn).toBeTruthy();
+    const screen = await renderWithProviders(<HomeScreen />)
+    const signBtn = await screen.findByText('Sign Session (0 SOL Fee)')
+    expect(signBtn).toBeTruthy()
 
-    await fireEvent.press(signBtn);
-    expect(exitGuardsMock.current.signSession).toHaveBeenCalledOnce();
-  });
-});
+    await fireEvent.press(signBtn)
+    expect(exitGuardsMock.current.signSession).toHaveBeenCalledOnce()
+  })
+})

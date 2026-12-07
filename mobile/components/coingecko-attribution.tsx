@@ -13,10 +13,10 @@ export function CoinGeckoAttribution({ compact = false }: { compact?: boolean })
       style={({ pressed }) => [styles.container, compact && styles.compact, pressed && styles.pressed]}
       accessibilityRole="link"
     >
-      <Text style={[Typography.caption, styles.text]}>
-        Market &amp; pool data provided by <Text style={styles.brand}>CoinGecko</Text>
+      <Text style={[Typography.label, styles.text]}>
+        Data by <Text style={styles.brand}>CoinGecko</Text>
       </Text>
-      <NeuIcon name="external" color={Palette.textMuted} size={11} />
+      <NeuIcon name="external" color={Palette.textMuted} size={13} />
     </Pressable>
   )
 }

@@ -3,7 +3,7 @@ import dotenv from 'dotenv';
 
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 
-export type OutputMintSymbol = 'USDC' | 'SKR';
+export type OutputMintSymbol = 'USDC' | 'SOL' | 'SKR';
 
 export interface OutputTokenSpec {
   symbol: OutputMintSymbol;
@@ -21,6 +21,12 @@ export const OUTPUT_TOKENS: Record<OutputMintSymbol, OutputTokenSpec> = {
     decimals: 6,
     name: 'USD Coin',
   },
+  SOL: {
+    symbol: 'SOL',
+    mint: SOL_MINT,
+    decimals: 9,
+    name: 'Solana',
+  },
   SKR: {
     symbol: 'SKR',
     mint: 'SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3',
@@ -31,6 +37,7 @@ export const OUTPUT_TOKENS: Record<OutputMintSymbol, OutputTokenSpec> = {
 
 export function resolveOutputToken(input?: string): OutputTokenSpec {
   const key = (input ?? 'USDC').toUpperCase();
+  if (key === 'SOL') return OUTPUT_TOKENS.SOL;
   if (key === 'SKR') return OUTPUT_TOKENS.SKR;
   return OUTPUT_TOKENS.USDC;
 }

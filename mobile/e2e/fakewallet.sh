@@ -61,19 +61,19 @@ adb reverse tcp:3101 tcp:3101 >/dev/null
 adb shell pm clear "$APP_PKG" >/dev/null
 adb shell am start -W -n "$APP_PKG/.MainActivity" >/dev/null
 
-# Grant notification permission dialog if prompted
-if wait_for "Allow" 5; then
-  tap_text 'text="Allow"' || true
+# Skip first-time onboarding if shown
+if wait_for "Skip" 8; then
+  tap_text 'text="Skip"' || true
 fi
 
-if wait_for "Connect with Seeker" 15; then
-  ok "home screen renders with Demo Wallet and Connect with Seeker"
+if wait_for "Connect Wallet" 15; then
+  ok "intro screen renders with Connect Wallet and View Demo"
 else
-  bad "home screen" "Connect with Seeker not found"
+  bad "intro screen" "Connect Wallet not found"
 fi
 
 # 1. Connect via MWA FakeWallet
-if tap_text 'text="Connect with Seeker"' && wait_for "AUTHORIZE DAPP" 15; then
+if tap_text 'text="Connect Wallet"' && wait_for "AUTHORIZE DAPP" 15; then
   tap_text 'resource-id="com.solana.mobilewalletadapter.fakewallet:id/btn_authorize"'
   if wait_for "Sign Session (0 SOL Fee)" 15; then
     ok "MWA connect succeeded"
@@ -87,24 +87,24 @@ fi
 # 2. Fee-free signMessage session bind
 if tap_text 'text="Sign Session (0 SOL Fee)"' && wait_for "SIGN MESSAGE(S)" 15; then
   tap_text 'resource-id="com.solana.mobilewalletadapter.fakewallet:id/btn_authorize"'
-  if wait_for "Session Bound" 15; then
+  if wait_for "Verified" 15; then
     ok "0-SOL MWA signMessage session verification succeeded"
   else
-    bad "session bind" "Session Bound badge not shown"
+    bad "session bind" "Verified badge not shown"
   fi
 else
   bad "session bind" "FakeWallet sign_payloads did not open"
 fi
 
 # 3. Empty-wallet Demo Wallet preview
-if tap_text 'text="Open Demo Wallet Preview"' && wait_for "Demo Wallet: Paper vs. Real Exit" 15; then
+if tap_text 'text="View Demo"' && wait_for "Demo Wallet" 15; then
   ok "empty-wallet 1-tap Demo Wallet preview loaded"
 else
   bad "demo preview" "Demo Wallet holdings did not load"
 fi
 
 # 4. Local Test Alert trigger
-if tap_text 'text="Send Test Alert (Local)"' && wait_for "Local Test Alert scheduled" 10; then
+if tap_text 'text="Send Test Alert (Local)"' && wait_for "Test alert sent" 10; then
   ok "local test alert scheduled"
 else
   bad "local alert" "confirmation banner not shown"
@@ -113,7 +113,7 @@ fi
 # 5. Cold-start URI deep link after force-stop
 adb shell am force-stop "$APP_PKG"
 adb shell am start -W -a android.intent.action.VIEW -d "exitguards://holding/${SAMPLE_MINT}" "$APP_PKG" >/dev/null
-if wait_for "Exit Truth" 15 && has_text "Pinned Pool Reserve Watch"; then
+if wait_for "Real exit payout" 15 && has_text "Pool Liquidity"; then
   ok "cold-start deep link opened holding screen with pinned pool data"
 else
   bad "cold-start deep link" "holding detail screen did not render"

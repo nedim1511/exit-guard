@@ -1,31 +1,32 @@
-import { fireEvent } from '@testing-library/react-native';
-import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import HoldingDetailScreen from '@/app/holding/[mint]';
-import { renderWithProviders, TEST_ADDRESS } from '@/test/test-utils';
+import { fireEvent } from '@testing-library/react-native'
+import React from 'react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import HoldingDetailScreen from '@/app/holding/[mint]'
+import { renderWithProviders, TEST_ADDRESS } from '@/test/test-utils'
 
-const mockReplace = vi.fn();
+const mockReplace = vi.fn()
 vi.mock('expo-router', () => ({
+  Stack: { Screen: () => null },
   useRouter: () => ({ replace: mockReplace }),
   useLocalSearchParams: () => ({
     mint: '5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupump',
   }),
-}));
+}))
 
 vi.mock('@solana-mobile/seeker-connect-react-native', () => ({
   SeekerConnectError: class extends Error {
-    code = 'wallet-error';
+    code = 'wallet-error'
   },
-}));
+}))
 
-const sendRawTransaction = vi.fn();
+const sendRawTransaction = vi.fn()
 vi.mock('@/components/seeker-wallet-provider', () => ({
   useSeekerWallet: () => ({
     account: { address: TEST_ADDRESS, label: 'Funded Wallet' },
     connect: vi.fn(),
     sendRawTransaction,
   }),
-}));
+}))
 
 vi.mock('@/components/exitguards-provider', () => ({
   useExitGuards: () => ({
@@ -37,34 +38,34 @@ vi.mock('@/components/exitguards-provider', () => ({
     signSession: vi.fn(),
     pushToken: null,
   }),
-}));
+}))
 
 const apiMocks = vi.hoisted(() => ({
   fetchHoldingDetail: vi.fn(),
   buildSwapTx: vi.fn(),
   registerWatch: vi.fn(),
   removeWatch: vi.fn(),
-}));
+}))
 
 vi.mock('@/lib/api', () => ({
   ApiError: class extends Error {
     constructor(
       message: string,
       public status: number,
-      public code?: string
+      public code?: string,
     ) {
-      super(message);
+      super(message)
     }
   },
   fetchHoldingDetail: apiMocks.fetchHoldingDetail,
   buildSwapTx: apiMocks.buildSwapTx,
   registerWatch: apiMocks.registerWatch,
   removeWatch: apiMocks.removeWatch,
-}));
+}))
 
 describe('HoldingDetailScreen confirm floor guard', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.clearAllMocks()
     apiMocks.fetchHoldingDetail.mockResolvedValue({
       attribution: 'Data provided by CoinGecko',
       holding: {
@@ -97,8 +98,8 @@ describe('HoldingDetailScreen confirm floor guard', () => {
         watch: { isWatched: false, thresholdPct: 20, lastAlertedAt: null },
         reserveHistory: [],
       },
-    });
-  });
+    })
+  })
 
   it('refuses to call MWA sendRawTransaction if rebuilt minOutRaw drops below reviewed floor', async () => {
     apiMocks.buildSwapTx.mockResolvedValueOnce({
@@ -122,24 +123,22 @@ describe('HoldingDetailScreen confirm floor guard', () => {
         slippageBps: 150,
         expiresAt: new Date(Date.now() + 45_000).toISOString(),
       },
-    });
+    })
 
-    const screen = await renderWithProviders(<HoldingDetailScreen />);
-    const openBtn = await screen.findByTestId('open-exit-confirm');
-    await fireEvent.press(openBtn);
+    const screen = await renderWithProviders(<HoldingDetailScreen />)
+    const openBtn = await screen.findByTestId('open-exit-confirm')
+    await fireEvent.press(openBtn)
 
-    const confirmBtn = await screen.findByTestId('confirm-exit-sign');
-    await fireEvent.press(confirmBtn);
+    const confirmBtn = await screen.findByTestId('confirm-exit-sign')
+    await fireEvent.press(confirmBtn)
 
     expect(apiMocks.buildSwapTx).toHaveBeenCalledWith(
       'https://api.exitguards.com',
       expect.objectContaining({
         expectedMinOutRaw: '98500000',
-      })
-    );
-    expect(sendRawTransaction).not.toHaveBeenCalled();
-    expect(
-      await screen.findByText(/dropped below your reviewed floor/i)
-    ).toBeTruthy();
-  });
-});
+      }),
+    )
+    expect(sendRawTransaction).not.toHaveBeenCalled()
+    expect(await screen.findByText(/dropped below your reviewed floor/i)).toBeTruthy()
+  })
+})

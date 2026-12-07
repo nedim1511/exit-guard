@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react'
+import type { ImageSourcePropType } from 'react-native'
 import {
   ActivityIndicator,
+  Image,
   Pressable,
   StyleProp,
   StyleSheet,
@@ -56,6 +58,72 @@ export function useSafeReducedMotion(): boolean {
   return Boolean(useReducedMotion())
 }
 
+const BRAND_LOGO_SOURCE: ImageSourcePropType = require('../assets/images/splash-icon.png')
+
+export function BrandLogo({ size = 32, framed = false }: { size?: number; framed?: boolean }) {
+  // Compensate for the adaptive-icon safe-zone margin baked into splash-icon.png
+  const visualSize = Math.round(size * 1.45)
+
+  if (framed) {
+    const outer = Math.round(size * 1.48)
+    return (
+      <View
+        style={[
+          styles.logoFrame,
+          {
+            width: outer,
+            height: outer,
+            borderRadius: outer / 2,
+          },
+        ]}
+      >
+        <Image source={BRAND_LOGO_SOURCE} style={{ width: visualSize, height: visualSize }} resizeMode="contain" />
+      </View>
+    )
+  }
+
+  return (
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center', overflow: 'visible' }}>
+      <Image source={BRAND_LOGO_SOURCE} style={{ width: visualSize, height: visualSize }} resizeMode="contain" />
+    </View>
+  )
+}
+
+export type GlowTone = 'emerald' | 'warning' | 'danger'
+
+/**
+ * Atmospheric top ambient aura (soft radial glow on the obsidian canvas).
+ */
+export function AmbientGlow({ tone = 'emerald' }: { tone?: GlowTone }) {
+  const glowColor =
+    tone === 'danger'
+      ? 'rgba(244, 106, 120, 0.30)'
+      : tone === 'warning'
+        ? 'rgba(245, 184, 65, 0.28)'
+        : 'rgba(94, 224, 141, 0.30)'
+
+  return (
+    <View pointerEvents="none" style={styles.ambientContainer}>
+      <View
+        style={[
+          styles.ambientOrb,
+          {
+            boxShadow: [
+              {
+                offsetX: 0,
+                offsetY: 110,
+                blurRadius: 140,
+                spreadDistance: 64,
+                color: glowColor,
+              },
+            ],
+          },
+        ]}
+      />
+    </View>
+  )
+}
+
 export interface NeuSurfaceProps {
   depth?: DepthLevel
   radius?: number
@@ -64,9 +132,90 @@ export interface NeuSurfaceProps {
 }
 
 export function NeuSurface({ depth = 'raised', radius = Radii.lg, style, children }: NeuSurfaceProps) {
+  return <View style={[Depth[depth], { borderRadius: radius }, style]}>{children}</View>
+}
+
+export type StatusTone = 'good' | 'warn' | 'danger' | 'accent' | 'neutral'
+
+export interface StatusPillProps {
+  label: string
+  tone?: StatusTone
+  size?: 'sm' | 'md'
+  style?: StyleProp<ViewStyle>
+}
+
+export function StatusPill({ label, tone = 'neutral', size = 'sm', style }: StatusPillProps) {
+  const fg =
+    tone === 'good' || tone === 'accent'
+      ? Palette.accent
+      : tone === 'warn'
+        ? Palette.warning
+        : tone === 'danger'
+          ? Palette.error
+          : Palette.textSecondary
+
   return (
-    <View style={[Depth[depth], depth === 'raised' && styles.raisedRim, { borderRadius: radius }, style]}>
-      {children}
+    <View style={[styles.pillBase, size === 'md' ? styles.pillMd : styles.pillSm, style]}>
+      {tone !== 'neutral' ? <View style={[styles.pillDot, { backgroundColor: fg }]} /> : null}
+      <Text style={[size === 'md' ? styles.pillTextMd : styles.pillTextSm, { color: fg }]} numberOfLines={1}>
+        {label}
+      </Text>
+    </View>
+  )
+}
+
+const AVATAR_SWATCHES = [
+  { bg: 'rgba(94, 224, 141, 0.16)', fg: '#7BF0A5' },
+  { bg: 'rgba(56, 189, 248, 0.16)', fg: '#7DD3FC' },
+  { bg: 'rgba(167, 139, 250, 0.16)', fg: '#C4B5FD' },
+  { bg: 'rgba(245, 184, 65, 0.16)', fg: '#FCD36A' },
+  { bg: 'rgba(244, 114, 182, 0.16)', fg: '#F9A8D4' },
+  { bg: 'rgba(45, 212, 191, 0.16)', fg: '#5EEAD4' },
+] as const
+
+export interface TokenAvatarProps {
+  symbol: string
+  imageUrl?: string | null
+  size?: number
+}
+
+export function TokenAvatar({ symbol, imageUrl, size = 44 }: TokenAvatarProps) {
+  const [imgFailed, setImgFailed] = useState(false)
+  const clean = (symbol || '?').replace(/[^A-Za-z0-9]/g, '').toUpperCase()
+  const initials = (clean.slice(0, 2) || '?').trim()
+  const hash = initials.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0)
+  const swatch = AVATAR_SWATCHES[hash % AVATAR_SWATCHES.length]
+
+  if (imageUrl && !imgFailed) {
+    return (
+      <Image
+        source={{ uri: imageUrl }}
+        onError={() => setImgFailed(true)}
+        style={{
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          backgroundColor: Palette.surfaceElevated,
+        }}
+      />
+    )
+  }
+
+  return (
+    <View
+      style={[
+        styles.avatarFallback,
+        {
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          backgroundColor: swatch.bg,
+          borderWidth: 1,
+          borderColor: Palette.border,
+        },
+      ]}
+    >
+      <Text style={[styles.avatarInitials, { fontSize: Math.round(size * 0.37), color: swatch.fg }]}>{initials}</Text>
     </View>
   )
 }
@@ -115,7 +264,7 @@ export function NeuButton({
   }))
 
   const isDisabled = disabled || loading
-  const isDepressed = pressed || (variant === 'toggle' && selected)
+  const isDepressed = pressed
 
   const handlePressIn = () => {
     if (isDisabled) return
@@ -123,7 +272,7 @@ export function NeuButton({
     if (haptic) triggerLightHaptic()
     if (!reducedMotion) {
       scale.set(
-        withTiming(0.985, {
+        withTiming(0.975, {
           duration: Motion.pressInMs,
           easing: Easing.out(Easing.quad),
         }),
@@ -141,17 +290,23 @@ export function NeuButton({
   const surfaceStyle: StyleProp<ViewStyle> =
     variant === 'primary'
       ? isDisabled
-        ? [Depth.flat, styles.primaryDisabled]
+        ? styles.primaryDisabled
         : isDepressed
           ? PressedAccentDepth
           : RaisedAccentDepth
-      : variant === 'ghost'
-        ? isDepressed
-          ? styles.ghostPressed
-          : Depth.flat
-        : isDepressed
-          ? Depth.inset
-          : [Depth.raised, styles.raisedRim]
+      : variant === 'toggle'
+        ? selected
+          ? styles.toggleSelected
+          : isDepressed
+            ? styles.secondaryPressed
+            : styles.secondarySurface
+        : variant === 'ghost'
+          ? isDepressed
+            ? styles.ghostPressed
+            : styles.ghostSurface
+          : isDepressed
+            ? styles.secondaryPressed
+            : styles.secondarySurface
 
   const resolvedTextColor =
     variant === 'primary'
@@ -178,7 +333,12 @@ export function NeuButton({
           selected: variant === 'toggle' ? selected : undefined,
         }}
         accessibilityLabel={accessibilityLabel ?? label}
-        style={[styles.buttonBase, surfaceStyle, isDisabled && variant !== 'primary' && styles.disabledOpacity]}
+        style={[
+          styles.buttonBase,
+          variant === 'primary' && styles.buttonPrimaryHeight,
+          surfaceStyle,
+          isDisabled && variant !== 'primary' && styles.disabledOpacity,
+        ]}
       >
         {loading ? (
           <ActivityIndicator color={variant === 'primary' ? Palette.textOnAccent : Palette.accent} size="small" />
@@ -188,7 +348,14 @@ export function NeuButton({
           <View style={styles.buttonContent}>
             {leftSlot}
             {label ? (
-              <Text style={[Typography.bodyStrong, { color: resolvedTextColor }, textStyle]} numberOfLines={1}>
+              <Text
+                style={[
+                  variant === 'primary' ? styles.primaryLabel : Typography.bodyStrong,
+                  { color: resolvedTextColor },
+                  textStyle,
+                ]}
+                numberOfLines={1}
+              >
                 {label}
               </Text>
             ) : null}
@@ -215,7 +382,7 @@ export function NeuSegmentedControl<T extends string>({
 }: NeuSegmentedControlProps<T>) {
   return (
     <View
-      style={[Depth.raised, styles.raisedRim, styles.segmentedWrap]}
+      style={[Depth.inset, styles.segmentedWrap]}
       accessibilityRole="radiogroup"
       accessibilityLabel={accessibilityLabel}
     >
@@ -232,9 +399,9 @@ export function NeuSegmentedControl<T extends string>({
             }}
             accessibilityRole="radio"
             accessibilityState={{ selected: isSelected }}
-            style={[styles.segmentItem, isSelected ? Depth.inset : Depth.flat]}
+            style={[styles.segmentItem, isSelected && styles.segmentItemActive]}
           >
-            <Text style={[Typography.caption, styles.segmentText, isSelected && styles.segmentTextActive]}>{opt}</Text>
+            <Text style={[styles.segmentText, isSelected && styles.segmentTextActive]}>{opt}</Text>
           </Pressable>
         )
       })}
@@ -265,14 +432,14 @@ export function NeuInput(props: TextInputProps) {
 }
 
 export interface NeuIconProps {
-  name: 'chevron-right' | 'chevron-down' | 'check' | 'external' | 'dot'
+  name: 'chevron-right' | 'chevron-down' | 'check' | 'external' | 'dot' | 'close' | 'alert'
   color?: string
   size?: number
 }
 
-export function NeuIcon({ name, color = Palette.textSecondary, size = 14 }: NeuIconProps) {
+export function NeuIcon({ name, color = Palette.textSecondary, size = 16 }: NeuIconProps) {
   if (name === 'dot') {
-    const d = Math.max(6, Math.round(size * 0.55))
+    const d = Math.max(7, Math.round(size * 0.52))
     return (
       <View
         style={{
@@ -292,8 +459,8 @@ export function NeuIcon({ name, color = Palette.textSecondary, size = 14 }: NeuI
         style={{
           width: dim,
           height: dim,
-          borderTopWidth: 1.75,
-          borderRightWidth: 1.75,
+          borderTopWidth: 2,
+          borderRightWidth: 2,
           borderColor: color,
           transform: [{ rotate: '45deg' }],
         }}
@@ -308,8 +475,8 @@ export function NeuIcon({ name, color = Palette.textSecondary, size = 14 }: NeuI
         style={{
           width: dim,
           height: dim,
-          borderBottomWidth: 1.75,
-          borderRightWidth: 1.75,
+          borderBottomWidth: 2,
+          borderRightWidth: 2,
           borderColor: color,
           transform: [{ rotate: '45deg' }, { translateY: -2 }],
         }}
@@ -323,8 +490,8 @@ export function NeuIcon({ name, color = Palette.textSecondary, size = 14 }: NeuI
         style={{
           width: Math.round(size * 0.72),
           height: Math.round(size * 0.42),
-          borderBottomWidth: 1.75,
-          borderLeftWidth: 1.75,
+          borderBottomWidth: 2.4,
+          borderLeftWidth: 2.4,
           borderColor: color,
           transform: [{ rotate: '-45deg' }, { translateY: -1 }],
         }}
@@ -332,9 +499,60 @@ export function NeuIcon({ name, color = Palette.textSecondary, size = 14 }: NeuI
     )
   }
 
+  if (name === 'close') {
+    const len = Math.round(size * 0.82)
+    return (
+      <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+        <View
+          style={{
+            position: 'absolute',
+            width: len,
+            height: 2.4,
+            borderRadius: 2,
+            backgroundColor: color,
+            transform: [{ rotate: '45deg' }],
+          }}
+        />
+        <View
+          style={{
+            position: 'absolute',
+            width: len,
+            height: 2.4,
+            borderRadius: 2,
+            backgroundColor: color,
+            transform: [{ rotate: '-45deg' }],
+          }}
+        />
+      </View>
+    )
+  }
+
+  if (name === 'alert') {
+    return (
+      <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+        <View
+          style={{
+            width: 2.6,
+            height: Math.round(size * 0.46),
+            borderRadius: 2,
+            backgroundColor: color,
+          }}
+        />
+        <View
+          style={{
+            width: 3.2,
+            height: 3.2,
+            borderRadius: 2,
+            backgroundColor: color,
+          }}
+        />
+      </View>
+    )
+  }
+
   // external arrow-up-right
-  const head = Math.max(5, Math.round(size * 0.52))
-  const shaftLen = Math.max(6, Math.round(size * 0.72))
+  const head = Math.max(6, Math.round(size * 0.52))
+  const shaftLen = Math.max(7, Math.round(size * 0.72))
   return (
     <View
       style={{
@@ -351,15 +569,15 @@ export function NeuIcon({ name, color = Palette.textSecondary, size = 14 }: NeuI
           right: 1,
           width: head,
           height: head,
-          borderTopWidth: 1.75,
-          borderRightWidth: 1.75,
+          borderTopWidth: 2,
+          borderRightWidth: 2,
           borderColor: color,
         }}
       />
       <View
         style={{
           width: shaftLen,
-          height: 1.75,
+          height: 2,
           backgroundColor: color,
           transform: [{ rotate: '-45deg' }, { translateX: 0.5 }, { translateY: 0.5 }],
         }}
@@ -411,11 +629,11 @@ export function NeuDisclosure({ title, subtitle, expanded, onToggle, children, t
         style={styles.disclosureHeader}
       >
         <View style={styles.disclosureTitleWrap}>
-          <Text style={[Typography.bodyStrong, { color: Palette.textSecondary }]}>{title}</Text>
-          {subtitle ? <Text style={Typography.caption}>{subtitle}</Text> : null}
+          <Text style={[Typography.bodyStrong, { color: Palette.textPrimary }]}>{title}</Text>
+          {subtitle ? <Text style={Typography.label}>{subtitle}</Text> : null}
         </View>
         <Animated.View style={chevronStyle}>
-          <NeuIcon name="chevron-down" color={Palette.textMuted} size={14} />
+          <NeuIcon name="chevron-down" color={Palette.textSecondary} size={15} />
         </Animated.View>
       </Pressable>
       {expanded ? <NeuStateReveal style={styles.disclosureBody}>{children}</NeuStateReveal> : null}
@@ -427,9 +645,10 @@ export interface NeuProgressBarProps {
   /** Progress between 0 and 1 */
   progress: number
   color?: string
+  height?: number
 }
 
-export function NeuProgressBar({ progress, color = Palette.accent }: NeuProgressBarProps) {
+export function NeuProgressBar({ progress, color = Palette.accent, height = 4 }: NeuProgressBarProps) {
   const clamped = Math.max(0, Math.min(1, progress))
   const reducedMotion = useSafeReducedMotion()
   const widthPct = useSharedValue(clamped * 100)
@@ -452,7 +671,7 @@ export function NeuProgressBar({ progress, color = Palette.accent }: NeuProgress
   }))
 
   return (
-    <View style={[Depth.inset, styles.progressTrack]}>
+    <View style={[styles.progressTrack, { height }]}>
       <Animated.View style={[styles.progressFill, { backgroundColor: color }, fillStyle]} />
     </View>
   )
@@ -465,19 +684,16 @@ export interface NeuSkeletonProps {
   style?: StyleProp<ViewStyle>
 }
 
-/**
- * Calm layout-matching skeleton block (static inset well, zero looping animations).
- */
 export function NeuSkeleton({ width = '100%', height, radius = 10, style }: NeuSkeletonProps) {
   return (
     <View
       style={[
-        Depth.inset,
         {
           width,
           height,
           borderRadius: radius,
-          opacity: 0.72,
+          backgroundColor: Palette.surfaceElevated,
+          opacity: 0.65,
         },
         style,
       ]}
@@ -527,12 +743,16 @@ export function NeuBanner({
   children: React.ReactNode
   action?: React.ReactNode
 }) {
-  const accentColor = tone === 'error' ? Palette.error : tone === 'warning' ? Palette.warning : Palette.success
+  const colors =
+    tone === 'error'
+      ? { bg: Palette.errorSubtle, border: Palette.errorBorder }
+      : tone === 'warning'
+        ? { bg: Palette.warningSubtle, border: Palette.warningBorder }
+        : { bg: Palette.successSubtle, border: Palette.successBorder }
 
   return (
     <NeuStateReveal>
-      <View style={[Depth.inset, styles.bannerWrap]}>
-        <View style={[styles.bannerStripe, { backgroundColor: accentColor }]} />
+      <View style={[styles.bannerWrap, { backgroundColor: colors.bg, borderColor: colors.border }]}>
         <View style={styles.bannerContent}>
           {children}
           {action}
@@ -543,17 +763,92 @@ export function NeuBanner({
 }
 
 const styles = StyleSheet.create({
-  raisedRim: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Palette.rimLight,
+  logoFrame: {
+    backgroundColor: Palette.card,
+    borderWidth: 1,
+    borderColor: Palette.accentBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    boxShadow: [
+      {
+        offsetX: 0,
+        offsetY: 12,
+        blurRadius: 36,
+        spreadDistance: -6,
+        color: 'rgba(94, 224, 141, 0.28)',
+      },
+    ],
+  },
+  ambientContainer: {
+    position: 'absolute',
+    top: -220,
+    left: 0,
+    right: 0,
+    height: 220,
+    alignItems: 'center',
+    overflow: 'visible',
+  },
+  ambientOrb: {
+    width: 220,
+    height: 160,
+    borderRadius: 110,
+    backgroundColor: Palette.surface,
+  },
+  pillBase: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: Radii.pill,
+    backgroundColor: 'rgba(255, 255, 255, 0.065)',
+    alignSelf: 'flex-start',
+  },
+  pillDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  pillSm: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  pillMd: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  pillTextSm: {
+    fontSize: 13,
+    lineHeight: 17,
+    fontWeight: '600',
+  },
+  pillTextMd: {
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '600',
+  },
+  avatarFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarInitials: {
+    fontWeight: '700',
+    letterSpacing: -0.3,
   },
   buttonBase: {
     minHeight: TouchTarget.minHeight,
-    borderRadius: Radii.md,
-    paddingHorizontal: Spacing.base,
+    borderRadius: Radii.pill,
+    paddingHorizontal: Spacing.screen,
     paddingVertical: Spacing.md,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  buttonPrimaryHeight: {
+    minHeight: TouchTarget.primaryHeight,
+  },
+  primaryLabel: {
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: '700',
+    letterSpacing: -0.2,
   },
   buttonContent: {
     flexDirection: 'row',
@@ -561,35 +856,64 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: Spacing.sm,
   },
+  secondarySurface: {
+    backgroundColor: Palette.surfaceElevated,
+    borderWidth: 1,
+    borderColor: Palette.borderStrong,
+  },
+  secondaryPressed: {
+    backgroundColor: Palette.cardPressed,
+    borderWidth: 1,
+    borderColor: Palette.borderStrong,
+  },
+  toggleSelected: {
+    backgroundColor: Palette.surfaceElevated,
+    borderWidth: 1,
+    borderColor: Palette.borderStrong,
+  },
   primaryDisabled: {
-    backgroundColor: Palette.surfaceInset,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Palette.hairline,
+    backgroundColor: Palette.surfaceElevated,
+    borderWidth: 1,
+    borderColor: Palette.border,
+  },
+  ghostSurface: {
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderColor: Palette.border,
   },
   ghostPressed: {
-    backgroundColor: Palette.surfaceInset,
+    backgroundColor: Palette.surfaceElevated,
+    borderWidth: 1,
+    borderColor: Palette.borderStrong,
   },
   disabledOpacity: {
-    opacity: 0.48,
+    opacity: 0.45,
   },
   segmentedWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: Radii.md,
+    borderRadius: Radii.pill,
     padding: 4,
-    minHeight: TouchTarget.minHeight,
+    minHeight: 44,
     gap: 4,
   },
   segmentItem: {
-    minHeight: 40,
-    minWidth: 56,
-    paddingHorizontal: Spacing.md,
-    borderRadius: 12,
+    minHeight: 36,
+    minWidth: 48,
+    paddingHorizontal: 11,
+    borderRadius: Radii.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  segmentItemActive: {
+    backgroundColor: Palette.surfaceElevated,
+    borderWidth: 1,
+    borderColor: Palette.borderStrong,
+  },
   segmentText: {
-    color: Palette.textSecondary,
+    fontSize: 14,
+    lineHeight: 19,
+    color: Palette.textMuted,
     fontWeight: '600',
   },
   segmentTextActive: {
@@ -601,11 +925,9 @@ const styles = StyleSheet.create({
     minHeight: TouchTarget.minHeight,
     paddingHorizontal: Spacing.base,
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'transparent',
   },
   inputWellFocused: {
-    borderColor: 'rgba(107, 168, 255, 0.45)',
+    borderColor: Palette.accent,
   },
   inputText: {
     color: Palette.textPrimary,
@@ -626,25 +948,21 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.sm,
   },
   progressTrack: {
-    height: 6,
     borderRadius: Radii.pill,
     overflow: 'hidden',
     width: '100%',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
   },
   progressFill: {
     height: '100%',
     borderRadius: Radii.pill,
   },
   bannerWrap: {
-    flexDirection: 'row',
     borderRadius: Radii.md,
+    borderWidth: 1,
     overflow: 'hidden',
   },
-  bannerStripe: {
-    width: 3,
-  },
   bannerContent: {
-    flex: 1,
     paddingVertical: Spacing.md,
     paddingHorizontal: Spacing.base,
     gap: Spacing.sm,

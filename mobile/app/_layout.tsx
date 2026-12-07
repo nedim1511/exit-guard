@@ -79,8 +79,8 @@ export default function RootLayout() {
           headerShadowVisible: false,
           headerTintColor: Palette.textPrimary,
           headerTitleStyle: {
-            fontSize: 17,
-            fontWeight: '600',
+            fontSize: 18,
+            fontWeight: '700',
             color: Palette.textPrimary,
           },
           contentStyle: { backgroundColor: Palette.surface },
@@ -88,8 +88,8 @@ export default function RootLayout() {
         }}
       >
         <Stack.Screen name="index" options={{ headerShown: false }} />
-        <Stack.Screen name="holding/[mint]" options={{ title: 'Exit Truth', headerBackTitle: 'Back' }} />
-        <Stack.Screen name="receipt/[signature]" options={{ title: 'Exit Receipt', headerBackTitle: 'Back' }} />
+        <Stack.Screen name="holding/[mint]" options={{ title: 'Exit Quote', headerBackTitle: 'Back' }} />
+        <Stack.Screen name="receipt/[signature]" options={{ title: 'Receipt', headerBackTitle: 'Back' }} />
       </Stack>
       <StatusBar style="light" />
     </AppProviders>

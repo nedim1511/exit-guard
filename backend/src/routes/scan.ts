@@ -1,10 +1,10 @@
 import { PublicKey } from '@solana/web3.js';
 import { Router } from 'express';
-import type { AppConfig, OutputMintSymbol } from '../config';
+import { resolveOutputToken, type AppConfig, type OutputMintSymbol } from '../config';
 import type { ScannerService } from '../services/scanner';
 
 function parseOutputMintParam(raw: unknown): OutputMintSymbol {
-  return String(raw ?? 'USDC').toUpperCase() === 'SKR' ? 'SKR' : 'USDC';
+  return resolveOutputToken(typeof raw === 'string' ? raw : undefined).symbol;
 }
 
 export function createScanRouter(deps: {

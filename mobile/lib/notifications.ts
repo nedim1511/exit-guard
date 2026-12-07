@@ -1,23 +1,23 @@
-import * as Notifications from 'expo-notifications';
-import { Platform } from 'react-native';
+import * as Notifications from 'expo-notifications'
+import { Platform } from 'react-native'
 
-export const EXITGUARDS_ALERT_CHANNEL_ID = 'exitguards-alerts';
+export const EXITGUARDS_ALERT_CHANNEL_ID = 'exitguards-alerts'
 
-export type NotificationPermissionState = 'unknown' | 'granted' | 'denied';
+export type NotificationPermissionState = 'unknown' | 'granted' | 'denied'
 
 export interface PushSetupResult {
-  permission: NotificationPermissionState;
-  pushToken: string | null;
-  statusMessage: string;
+  permission: NotificationPermissionState
+  pushToken: string | null
+  statusMessage: string
 }
 
 export interface DeepLinkTarget {
-  mint: string;
-  isDemo: boolean;
-  wallet?: string;
+  mint: string
+  isDemo: boolean
+  wallet?: string
 }
 
-const BASE58_MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const BASE58_MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
 
 export function configureForegroundNotifications(): void {
   Notifications.setNotificationHandler({
@@ -27,7 +27,7 @@ export function configureForegroundNotifications(): void {
       shouldShowBanner: true,
       shouldShowList: true,
     }),
-  });
+  })
 }
 
 /**
@@ -35,25 +35,73 @@ export function configureForegroundNotifications(): void {
  * or fetching push tokens so Android 13+ never drops or silences alerts.
  */
 export async function ensureNotificationChannel(): Promise<void> {
-  if (Platform.OS !== 'android') return;
+  if (Platform.OS !== 'android') return
   await Notifications.setNotificationChannelAsync(EXITGUARDS_ALERT_CHANNEL_ID, {
     name: 'ExitGuards Reserve Alerts',
     importance: Notifications.AndroidImportance.MAX,
     vibrationPattern: [0, 250, 250, 250],
-    lightColor: '#34D399',
-    sound: 'default',
-  });
+    lightColor: '#5EE08D',
+  })
+}
+
+/**
+ * Checks existing notification permission & fetches FCM token WITHOUT prompting
+ * the OS permission dialog, so first-time users are never surprised on launch.
+ */
+export async function checkExistingNotificationSetup(): Promise<PushSetupResult> {
+  await ensureNotificationChannel()
+  const existing = await Notifications.getPermissionsAsync()
+
+  if (existing.status === 'denied') {
+    return {
+      permission: 'denied',
+      pushToken: null,
+      statusMessage: 'Notifications are off. Enable them in Android Settings to receive pool drop alerts.',
+    }
+  }
+
+  if (existing.status !== 'granted') {
+    return {
+      permission: 'unknown',
+      pushToken: null,
+      statusMessage: 'Enable notifications to get alerted if watched pool liquidity drops 20%.',
+    }
+  }
+
+  try {
+    const deviceToken = await Notifications.getDevicePushTokenAsync()
+    const tokenStr = typeof deviceToken?.data === 'string' ? deviceToken.data : null
+    if (tokenStr) {
+      return {
+        permission: 'granted',
+        pushToken: tokenStr,
+        statusMessage: 'Notifications granted & FCM device token ready.',
+      }
+    }
+    return {
+      permission: 'granted',
+      pushToken: null,
+      statusMessage: 'Local alerts ready. Remote FCM token unavailable on this device.',
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'FCM unavailable'
+    return {
+      permission: 'granted',
+      pushToken: null,
+      statusMessage: `Local alerts ready (FCM unavailable: ${msg.slice(0, 80)})`,
+    }
+  }
 }
 
 export async function initializeNotificationsAndPushToken(): Promise<PushSetupResult> {
-  await ensureNotificationChannel();
+  await ensureNotificationChannel()
 
-  const existing = await Notifications.getPermissionsAsync();
-  let finalStatus = existing.status;
+  const existing = await Notifications.getPermissionsAsync()
+  let finalStatus = existing.status
 
   if (finalStatus !== 'granted') {
-    const requested = await Notifications.requestPermissionsAsync();
-    finalStatus = requested.status;
+    const requested = await Notifications.requestPermissionsAsync()
+    finalStatus = requested.status
   }
 
   if (finalStatus !== 'granted') {
@@ -62,66 +110,62 @@ export async function initializeNotificationsAndPushToken(): Promise<PushSetupRe
       pushToken: null,
       statusMessage:
         'Notification permission denied. Local and remote alerts are disabled until enabled in Android Settings.',
-    };
+    }
   }
 
   try {
-    const deviceToken = await Notifications.getDevicePushTokenAsync();
-    const tokenStr =
-      typeof deviceToken?.data === 'string' ? deviceToken.data : null;
+    const deviceToken = await Notifications.getDevicePushTokenAsync()
+    const tokenStr = typeof deviceToken?.data === 'string' ? deviceToken.data : null
     if (tokenStr) {
       return {
         permission: 'granted',
         pushToken: tokenStr,
         statusMessage: 'Notifications granted & FCM device token ready.',
-      };
+      }
     }
     return {
       permission: 'granted',
       pushToken: null,
-      statusMessage:
-        'Local alerts ready. Remote FCM token unavailable on this device.',
-    };
+      statusMessage: 'Local alerts ready. Remote FCM token unavailable on this device.',
+    }
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'FCM unavailable';
+    const msg = err instanceof Error ? err.message : 'FCM unavailable'
     return {
       permission: 'granted',
       pushToken: null,
       statusMessage: `Local alerts ready (FCM unavailable: ${msg.slice(0, 80)})`,
-    };
+    }
   }
 }
 
 export async function scheduleLocalTestAlert(params: {
-  mint: string;
-  symbol?: string;
-  isDemo?: boolean;
-  wallet?: string;
+  mint: string
+  symbol?: string
+  isDemo?: boolean
+  wallet?: string
 }): Promise<string> {
-  await ensureNotificationChannel();
+  await ensureNotificationChannel()
 
-  const existing = await Notifications.getPermissionsAsync();
-  let status = existing.status;
+  const existing = await Notifications.getPermissionsAsync()
+  let status = existing.status
   if (status !== 'granted') {
-    const req = await Notifications.requestPermissionsAsync();
-    status = req.status;
+    const req = await Notifications.requestPermissionsAsync()
+    status = req.status
   }
 
   if (status !== 'granted') {
-    throw new Error(
-      'Notification permission denied. Enable notifications in Android Settings to test local alerts.'
-    );
+    throw new Error('Notification permission denied. Enable notifications in Android Settings to test local alerts.')
   }
 
-  const label = params.symbol || `${params.mint.slice(0, 4)}...${params.mint.slice(-4)}`;
-  const query = new URLSearchParams();
-  if (params.isDemo) query.set('isDemo', '1');
-  if (params.wallet) query.set('wallet', params.wallet);
-  const qs = query.toString();
+  const label = params.symbol || `${params.mint.slice(0, 4)}...${params.mint.slice(-4)}`
+  const query = new URLSearchParams()
+  if (params.isDemo) query.set('isDemo', '1')
+  if (params.wallet) query.set('wallet', params.wallet)
+  const qs = query.toString()
 
   return Notifications.scheduleNotificationAsync({
     content: {
-      title: `ExitGuards Test Alert: ${label} pool reserve`,
+      title: `Exit Guards Test Alert: ${label} pool reserve`,
       body: 'Simulated -20% alert. Tap to open holding & fetch a fresh Jupiter quote.',
       data: {
         mint: params.mint,
@@ -130,46 +174,36 @@ export async function scheduleLocalTestAlert(params: {
         wallet: params.wallet || '',
         isTestAlert: 'true',
       },
-      sound: 'default',
     },
-    trigger:
-      Platform.OS === 'android'
-        ? { channelId: EXITGUARDS_ALERT_CHANNEL_ID, seconds: 1 }
-        : null,
-  });
+    trigger: Platform.OS === 'android' ? { channelId: EXITGUARDS_ALERT_CHANNEL_ID, seconds: 1 } : null,
+  })
 }
 
-export function extractDeepLinkMintFromData(
-  data: Record<string, unknown> | undefined | null
-): string | null {
-  return extractDeepLinkTargetFromData(data)?.mint ?? null;
+export function extractDeepLinkMintFromData(data: Record<string, unknown> | undefined | null): string | null {
+  return extractDeepLinkTargetFromData(data)?.mint ?? null
 }
 
-export function extractDeepLinkTargetFromData(
-  data: Record<string, unknown> | undefined | null
-): DeepLinkTarget | null {
-  if (!data) return null;
+export function extractDeepLinkTargetFromData(data: Record<string, unknown> | undefined | null): DeepLinkTarget | null {
+  if (!data) return null
 
-  const rawMint = typeof data.mint === 'string' ? data.mint.trim() : '';
-  const rawUrl = typeof data.url === 'string' ? data.url.trim() : '';
-  const mint = BASE58_MINT_RE.test(rawMint)
-    ? rawMint
-    : extractDeepLinkMintFromUrl(rawUrl);
+  const rawMint = typeof data.mint === 'string' ? data.mint.trim() : ''
+  const rawUrl = typeof data.url === 'string' ? data.url.trim() : ''
+  const mint = BASE58_MINT_RE.test(rawMint) ? rawMint : extractDeepLinkMintFromUrl(rawUrl)
 
-  if (!mint) return null;
+  if (!mint) return null
 
-  const rawWallet = typeof data.wallet === 'string' ? data.wallet.trim() : '';
-  const wallet = BASE58_MINT_RE.test(rawWallet) ? rawWallet : undefined;
-  const isDemo = data.isDemo === '1' || data.isDemo === true;
+  const rawWallet = typeof data.wallet === 'string' ? data.wallet.trim() : ''
+  const wallet = BASE58_MINT_RE.test(rawWallet) ? rawWallet : undefined
+  const isDemo = data.isDemo === '1' || data.isDemo === true
 
-  return { mint, isDemo, wallet };
+  return { mint, isDemo, wallet }
 }
 
 export function extractDeepLinkMintFromUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
-  const match = url.match(/exitguards:\/\/holding\/([1-9A-HJ-NP-Za-km-z]{32,44})/i);
+  if (!url) return null
+  const match = url.match(/exitguards:\/\/holding\/([1-9A-HJ-NP-Za-km-z]{32,44})/i)
   if (match && BASE58_MINT_RE.test(match[1])) {
-    return match[1];
+    return match[1]
   }
-  return null;
+  return null
 }

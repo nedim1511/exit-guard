@@ -38,11 +38,13 @@ vi.mock('expo-notifications', () => ({
 }))
 
 const notifLibMock = vi.hoisted(() => ({
+  checkExistingNotificationSetup: vi.fn(),
   initializeNotificationsAndPushToken: vi.fn(),
   scheduleLocalTestAlert: vi.fn(),
 }))
 
 vi.mock('@/lib/notifications', () => ({
+  checkExistingNotificationSetup: notifLibMock.checkExistingNotificationSetup,
   initializeNotificationsAndPushToken: notifLibMock.initializeNotificationsAndPushToken,
   scheduleLocalTestAlert: notifLibMock.scheduleLocalTestAlert,
 }))
@@ -126,7 +128,7 @@ describe('ExitGuardsProvider push-token lifecycle', () => {
     )
 
     const initDef = deferred<{ permission: 'granted'; pushToken: string; statusMessage: string }>()
-    notifLibMock.initializeNotificationsAndPushToken.mockReturnValueOnce(initDef.promise)
+    notifLibMock.checkExistingNotificationSetup.mockReturnValueOnce(initDef.promise)
 
     const sync1 = deferred<{ ok: boolean; pushRegistered: boolean }>()
     const sync3 = deferred<{ ok: boolean; pushRegistered: boolean }>()
@@ -204,7 +206,7 @@ describe('ExitGuardsProvider push-token lifecycle', () => {
       return { remove: vi.fn() }
     }) as typeof AppState.addEventListener)
 
-    notifLibMock.initializeNotificationsAndPushToken.mockResolvedValueOnce({
+    notifLibMock.checkExistingNotificationSetup.mockResolvedValueOnce({
       permission: 'granted',
       pushToken: 'fcm-token-retry-1111',
       statusMessage: 'Notifications granted & FCM device token ready.',
@@ -248,7 +250,7 @@ describe('ExitGuardsProvider push-token lifecycle', () => {
       }),
     )
 
-    notifLibMock.initializeNotificationsAndPushToken.mockResolvedValueOnce({
+    notifLibMock.checkExistingNotificationSetup.mockResolvedValueOnce({
       permission: 'granted',
       pushToken: 'fcm-token-auth-11111',
       statusMessage: 'Notifications granted & FCM device token ready.',
