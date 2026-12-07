@@ -275,7 +275,7 @@ export default function HomeScreen() {
                 onChangeText={setDraftApiUrl}
                 autoCapitalize="none"
                 autoCorrect={false}
-                placeholder="https://api.exitguards.com"
+                placeholder="https://exitguards.com"
               />
               <View style={styles.presetRow}>
                 {AppConfig.apiPresets.map((preset) => (

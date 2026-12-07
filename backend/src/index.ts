@@ -2,8 +2,8 @@ import { createApp } from './app';
 
 const { app, config, poller } = createApp();
 
-const server = app.listen(config.port, () => {
-  console.log(`[exitguards-backend] listening on port ${config.port}`);
+const server = app.listen(config.port, config.host, () => {
+  console.log(`[exitguards-backend] listening on ${config.host}:${config.port}`);
   if (config.enablePoller) {
     poller.start();
     console.log(

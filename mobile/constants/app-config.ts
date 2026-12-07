@@ -23,7 +23,7 @@ export class AppConfig {
   });
 
   static apiPresets = [
-    { label: 'Production', url: 'https://api.exitguards.com' },
+    { label: 'Production', url: 'https://exitguards.com' },
     { label: 'Android Emulator', url: 'http://10.0.2.2:3101' },
     { label: 'USB (adb reverse)', url: 'http://127.0.0.1:3101' },
   ];

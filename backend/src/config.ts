@@ -43,6 +43,7 @@ export const DEFAULT_DEMO_WALLET_PUBKEY =
   '95ddWCEqs7bX1vAPFXgAxNKmYkCvpQFiurCk4KWg2AST';
 
 export interface AppConfig {
+  host: string;
   port: number;
   apiBaseUrl: string;
   solanaRpcUrl: string;
@@ -63,6 +64,7 @@ export interface AppConfig {
 
 export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
+    host: process.env.HOST || '0.0.0.0',
     port: Number(process.env.PORT || 3101),
     apiBaseUrl: process.env.API_BASE_URL || 'http://localhost:3101',
     solanaRpcUrl: process.env.SOLANA_RPC_URL || '',

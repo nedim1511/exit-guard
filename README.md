@@ -1,6 +1,6 @@
 # ExitGuards — Position-Sized Exit Truth & Pool Reserve Alerts for Solana Seeker
 
-ExitGuards ([exitguards.com](https://exitguards.com)) is a native Android Solana Mobile app (built for Solana Seeker) and TypeScript/SQLite backend (`https://api.exitguards.com`) that exposes the real executable value of long-tail SPL holdings before you try to sell.
+ExitGuards ([exitguards.com](https://exitguards.com)) is a native Android Solana Mobile app (built for Solana Seeker) and TypeScript/SQLite backend (`https://exitguards.com`) that exposes the real executable value of long-tail SPL holdings before you try to sell.
 
 Wallets display a token's "paper value" (`spot price × balance`). On thin Solana pools, selling a full position incurs severe price impact, and pool USD reserves can fall rapidly. ExitGuards puts position-sized exit truth on the first screen:
 
@@ -107,4 +107,4 @@ Output APK: `mobile/android/app/build/outputs/apk/release/app-release.apk` (conf
 
 ## VPS Production Deployment (PM2 + Nginx HTTPS)
 
-See [`deploy/ecosystem.config.cjs`](./deploy/ecosystem.config.cjs) and [`deploy/nginx-exitguards.conf.example`](./deploy/nginx-exitguards.conf.example) for running the backend behind TLS on a VPS (`https://api.exitguards.com`), then build the release APK with `EXPO_PUBLIC_API_BASE_URL=https://api.exitguards.com`.
+See [`deploy/ecosystem.config.cjs`](./deploy/ecosystem.config.cjs), [`deploy/deploy.sh`](./deploy/deploy.sh), and [`deploy/nginx-exitguards.conf.example`](./deploy/nginx-exitguards.conf.example) for running the backend behind TLS on a VPS (`https://exitguards.com`), then build the release APK with `EXPO_PUBLIC_API_BASE_URL=https://exitguards.com`.
