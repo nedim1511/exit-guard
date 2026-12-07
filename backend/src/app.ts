@@ -56,11 +56,12 @@ export function createApp(overrides: {
   app.use(cors());
   app.use(express.json({ limit: '512kb' }));
 
-  const globalApiLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 60 });
-  const scanRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 15 });
+  const globalApiLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 120 });
+  const scanRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 20 });
   const holdingRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 30 });
   const authRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 20 });
-  const swapRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 20 });
+  const swapBuildRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 20 });
+  const swapVerifyRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 60 });
   const pushTestRateLimiter = createIpRateLimiter({ windowMs: 60_000, maxRequests: 8 });
 
   app.use('/health', createHealthRouter({ store, solana, push }));
@@ -71,14 +72,25 @@ export function createApp(overrides: {
   app.use('/api/wallet', scanRateLimiter);
   app.use('/api/demo', scanRateLimiter);
   app.use('/api/holding', holdingRateLimiter);
-  app.use('/api', createScanRouter({ config, scanner }));
-  app.use(
-    '/api/swap',
-    swapRateLimiter,
-    createSwapRouter({ config, store, solana, jupiter })
-  );
+  app.use('/api', createScanRouter({ config, scanner, store }));
+  app.use('/api/swap/build', swapBuildRateLimiter);
+  app.use('/api/swap/verify', swapVerifyRateLimiter);
+  app.use('/api/swap', createSwapRouter({ config, store, solana, jupiter }));
   app.use('/api/push/test', pushTestRateLimiter);
   app.use('/api', createWatchRouter({ config, store, scanner, push }));
+
+  app.use(
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      console.error('[api] unhandled error:', err instanceof Error ? err.message : err);
+      if (res.headersSent) return;
+      res.status(500).json({ error: 'Internal server error', code: 'INTERNAL_ERROR' });
+    }
+  );
 
   return {
     app,

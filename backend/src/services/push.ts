@@ -35,7 +35,7 @@ export class PushService {
 
     const resolved = path.resolve(process.cwd(), this.firebaseServiceAccountPath);
     if (!fs.existsSync(resolved)) {
-      this.initError = `Service account file not found at ${this.firebaseServiceAccountPath}`;
+      this.initError = 'Firebase service account file not found';
       return;
     }
 
@@ -121,6 +121,8 @@ export class PushService {
   }
 
   private async sendExpoPush(payload: PushPayload): Promise<PushSendResult> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10_000);
     try {
       const res = await this.fetchImpl('https://exp.host/--/api/v2/push/send', {
         method: 'POST',
@@ -136,21 +138,30 @@ export class PushService {
           channelId: 'exitguards-alerts',
           priority: 'high',
         }),
+        signal: controller.signal,
       });
-      const json = (await res.json().catch(() => ({}))) as {
+      const json = (await res.json().catch(() => null)) as {
         data?: { id?: string; status?: string; message?: string };
-      };
-      if (!res.ok || json.data?.status === 'error') {
+      } | null;
+      if (
+        !res.ok ||
+        !json?.data ||
+        json.data.status !== 'ok' ||
+        typeof json.data.id !== 'string' ||
+        json.data.id.length === 0
+      ) {
         return {
           sent: false,
           provider: 'expo',
-          reason: json.data?.message || `Expo push HTTP ${res.status}`,
+          reason:
+            json?.data?.message ||
+            (res.ok ? 'Malformed Expo push acknowledgment' : `Expo push HTTP ${res.status}`),
         };
       }
       return {
         sent: true,
         provider: 'expo',
-        messageId: json.data?.id,
+        messageId: json.data.id,
       };
     } catch (err) {
       return {
@@ -158,6 +169,8 @@ export class PushService {
         provider: 'expo',
         reason: err instanceof Error ? err.message : 'Expo push network error',
       };
+    } finally {
+      clearTimeout(timeout);
     }
   }
 }

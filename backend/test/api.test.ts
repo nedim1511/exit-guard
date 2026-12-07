@@ -431,7 +431,8 @@ describe('ExitGuards backend API', () => {
         title: 'Test Alert: ExitGuards Push Active',
         data: expect.objectContaining({
           mint: MINT_THIN,
-          url: `exitguards://holding/${MINT_THIN}`,
+          wallet: walletPubkey,
+          url: `exitguards://holding/${MINT_THIN}?wallet=${walletPubkey}`,
         }),
       })
     );
@@ -563,5 +564,84 @@ describe('ExitGuards backend API', () => {
       .set('x-session-token', 'blank-expiry-session-123456')
       .send({ pushToken: 'cannot-update-blank-expiry' });
     expect(blankRes.status).toBe(401);
+  });
+
+  it('enforces logout revocation, watch privacy, strict swap amount validation, and intent-backed verification', async () => {
+    const { ctx, wallet, walletPubkey } = createMockContext();
+
+    // Unauthenticated GET /api/watch must return 401
+    const unauthList = await request(ctx.app).get(`/api/watch?wallet=${walletPubkey}`);
+    expect(unauthList.status).toBe(401);
+
+    // Sign in and register a watch
+    const c = await request(ctx.app).post('/api/auth/challenge').send({ walletPubkey });
+    const sig = nacl.sign.detached(Buffer.from(c.body.message, 'utf8'), wallet.secretKey);
+    const v = await request(ctx.app).post('/api/auth/verify-session').send({
+      walletPubkey,
+      nonce: c.body.nonce,
+      signatureBase64: Buffer.from(sig).toString('base64'),
+      pushToken: 'shared-device-fcm-token-9999',
+    });
+    expect(v.status).toBe(200);
+    expect(v.body.expiresAt).toBeTruthy();
+    const sessionToken = v.body.sessionToken as string;
+
+    await request(ctx.app)
+      .post('/api/watch')
+      .set('x-session-token', sessionToken)
+      .send({ walletPubkey, mint: MINT_THIN });
+
+    // Authenticated GET /api/watch succeeds
+    const authList = await request(ctx.app)
+      .get(`/api/watch?wallet=${walletPubkey}`)
+      .set('x-session-token', sessionToken);
+    expect(authList.status).toBe(200);
+    expect(authList.body.watches).toHaveLength(1);
+
+    // POST /api/auth/logout revokes session and clears device push token on watches
+    const logoutRes = await request(ctx.app)
+      .post('/api/auth/logout')
+      .set('x-session-token', sessionToken);
+    expect(logoutRes.status).toBe(200);
+    expect(logoutRes.body.revoked).toBe(true);
+    expect(ctx.store.getDeviceSession(sessionToken)).toBeUndefined();
+    expect(ctx.store.getWatchesForWallet(walletPubkey)[0].push_token).toBeNull();
+
+    // GET /api/holding/:mint returns outputPriceUsd
+    const holdingRes = await request(ctx.app).get(
+      `/api/holding/${MINT_THIN}?wallet=${walletPubkey}&outputMint=USDC`
+    );
+    expect(holdingRes.status).toBe(200);
+    expect(holdingRes.body.outputPriceUsd).toBe(1);
+
+    // POST /api/swap/build rejects amountRaw = "0" (400) and amountRaw > spendableRaw (409 BALANCE_CHANGED)
+    const zeroAmount = await request(ctx.app).post('/api/swap/build').send({
+      walletPubkey,
+      inputMint: MINT_THIN,
+      outputMint: 'USDC',
+      amountRaw: '0',
+      expectedMinOutRaw: '60000000',
+    });
+    expect(zeroAmount.status).toBe(400);
+
+    const tooMuch = await request(ctx.app).post('/api/swap/build').send({
+      walletPubkey,
+      inputMint: MINT_THIN,
+      outputMint: 'USDC',
+      amountRaw: '200000000',
+      expectedMinOutRaw: '60000000',
+    });
+    expect(tooMuch.status).toBe(409);
+    expect(tooMuch.body.code).toBe('BALANCE_CHANGED');
+
+    // POST /api/swap/verify without a recorded swap intent returns 'unverified' (never 'confirmed')
+    const unverifiedNoIntent = await request(ctx.app).post('/api/swap/verify').send({
+      signature: '5'.repeat(88),
+      walletPubkey,
+      inputMint: MINT_THIN,
+      outputMint: 'USDC',
+    });
+    expect(unverifiedNoIntent.status).toBe(200);
+    expect(unverifiedNoIntent.body.status).toBe('unverified');
   });
 });

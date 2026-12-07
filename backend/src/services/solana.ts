@@ -22,6 +22,7 @@ export interface SplHolding {
   spendableUi: number;
   tokenProgram: 'spl' | 'token-2022';
   isFrozen: boolean;
+  hasNonAtaBalance?: boolean;
 }
 
 export interface SimulationResult {
@@ -81,9 +82,9 @@ function sumOwnerMintBalance(
   balances: TokenBalance[] | null | undefined,
   owner: string,
   mint: string
-): { raw: bigint; decimals: number } {
+): { raw: bigint; decimals: number | null } {
   let total = 0n;
-  let decimals = 6;
+  let decimals: number | null = null;
 
   for (const entry of balances ?? []) {
     if (entry.owner === owner && entry.mint === mint) {
@@ -97,6 +98,8 @@ function sumOwnerMintBalance(
 
   return { raw: total, decimals };
 }
+
+const EXPIRY_BLOCK_HEIGHT_MARGIN = 5;
 
 export class SolanaService {
   public readonly connection: Connection;
@@ -204,23 +207,25 @@ export class SolanaService {
       const ataEntry = canonicalAta
         ? spendableEntries.find((e) => e.pubkey === canonicalAta)
         : undefined;
-      const chosenSource =
-        ataEntry ??
-        spendableEntries.sort((a, b) => (b.raw > a.raw ? 1 : b.raw < a.raw ? -1 : 0))[0];
 
-      const spendableRaw = chosenSource?.raw ?? 0n;
-      const isFrozen = spendableRaw === 0n && totalRaw > 0n;
+      // Only quote the canonical ATA's unfrozen balance because Jupiter's swap builder
+      // debits the canonical ATA by default. Non-ATA balances are surfaced via rawBalance
+      // and hasNonAtaBalance so the UI never promises a "100%" exit that cannot route.
+      const spendableRaw = ataEntry?.raw ?? 0n;
+      const isFrozen = spendableEntries.length === 0 && totalRaw > 0n;
+      const hasNonAtaBalance = !isFrozen && totalRaw > spendableRaw;
 
       results.push({
         mint,
         rawBalance: totalRaw,
         spendableRaw,
-        sourceAccount: chosenSource?.pubkey ?? null,
+        sourceAccount: ataEntry?.pubkey ?? null,
         accountCount: entries.length,
         decimals,
         spendableUi: rawToUi(spendableRaw, decimals),
         tokenProgram,
         isFrozen,
+        hasNonAtaBalance,
       });
     }
 
@@ -252,6 +257,7 @@ export class SolanaService {
     outputMint: string;
     lastValidBlockHeight?: number | null;
     expectedMessageHash?: string | null;
+    expectedInAmountRaw?: string | null;
     expectedMinOutRaw?: string | null;
   }): Promise<VerifyReceiptResult> {
     const tx = await this.connection.getTransaction(params.signature, {
@@ -260,15 +266,45 @@ export class SolanaService {
     });
 
     if (!tx) {
-      if (params.lastValidBlockHeight && params.lastValidBlockHeight > 0) {
+      // Never declare a transaction expired from a missing getTransaction response alone;
+      // cross-check signature status with transaction history first to avoid false retry advice
+      // on a landed swap experiencing RPC indexing lag.
+      let signatureStatusConfirmedAbsent = false;
+      try {
+        const statuses = await this.connection.getSignatureStatuses([params.signature], {
+          searchTransactionHistory: true,
+        });
+        const statusInfo = statuses?.value?.[0] ?? null;
+        if (statusInfo) {
+          if (statusInfo.err) {
+            return {
+              status: 'failed',
+              signature: params.signature,
+              err: statusInfo.err,
+            };
+          }
+          // Signature exists on-chain (processed/confirmed/finalized); wait for tx metadata
+          return { status: 'pending', signature: params.signature };
+        }
+        signatureStatusConfirmedAbsent = true;
+      } catch {
+        // Inconclusive RPC status lookup — remain pending rather than claiming expiry
+        return { status: 'pending', signature: params.signature };
+      }
+
+      if (
+        signatureStatusConfirmedAbsent &&
+        params.lastValidBlockHeight &&
+        params.lastValidBlockHeight > 0
+      ) {
         try {
           const currentHeight = await this.getBlockHeight();
-          if (currentHeight > params.lastValidBlockHeight) {
+          if (currentHeight > params.lastValidBlockHeight + EXPIRY_BLOCK_HEIGHT_MARGIN) {
             return {
               status: 'expired',
               signature: params.signature,
               reason:
-                'Transaction blockhash expired without confirming on Solana RPC. Safe to fetch a fresh quote and retry.',
+                'Transaction blockhash expired without appearing on Solana RPC. Verify on Solscan before retrying.',
             };
           }
         } catch {
@@ -347,36 +383,106 @@ export class SolanaService {
 
     if (params.outputMint === SOL_MINT) {
       outputDecimals = 9;
-      const preWsol = sumOwnerMintBalance(
-        tx.meta.preTokenBalances,
-        params.walletPubkey,
-        params.outputMint
-      );
-      const postWsol = sumOwnerMintBalance(
-        tx.meta.postTokenBalances,
-        params.walletPubkey,
-        params.outputMint
-      );
-      const wsolDelta = postWsol.raw > preWsol.raw ? postWsol.raw - preWsol.raw : 0n;
-
+      const preBalances = tx.meta.preBalances;
+      const postBalances = tx.meta.postBalances;
       const ownerIdx = staticKeys.indexOf(params.walletPubkey);
-      let nativeDelta = 0n;
-      if (
-        ownerIdx >= 0 &&
-        tx.meta.preBalances &&
-        tx.meta.postBalances &&
-        ownerIdx < tx.meta.preBalances.length &&
-        ownerIdx < tx.meta.postBalances.length
-      ) {
-        const preLamports = BigInt(tx.meta.preBalances[ownerIdx]);
-        const postLamports = BigInt(tx.meta.postBalances[ownerIdx]);
-        const feeLamports = ownerIdx === 0 ? BigInt(tx.meta.fee ?? 0) : 0n;
-        const grossOut = postLamports + feeLamports;
-        if (grossOut > preLamports) {
-          nativeDelta = grossOut - preLamports;
+
+      // Conservation of wallet-owned lamports: summing native SOL on the wallet PLUS
+      // lamports in every token account owned by the wallet (pre vs post, plus tx fee)
+      // cancels out pre-existing wSOL closures, ATA rent refunds, and newly created ATA rent.
+      const ownedTokenIndices = new Set<number>();
+      for (const entry of tx.meta.preTokenBalances ?? []) {
+        if (entry.owner === params.walletPubkey) {
+          ownedTokenIndices.add(entry.accountIndex);
         }
       }
-      creditedRaw = wsolDelta > 0n ? wsolDelta : nativeDelta;
+      for (const entry of tx.meta.postTokenBalances ?? []) {
+        if (entry.owner === params.walletPubkey) {
+          ownedTokenIndices.add(entry.accountIndex);
+        }
+      }
+
+      if (
+        ownerIdx >= 0 &&
+        preBalances &&
+        postBalances &&
+        ownerIdx < preBalances.length &&
+        ownerIdx < postBalances.length
+      ) {
+        const coveredIndices = new Set<number>([ownerIdx]);
+        for (const idx of ownedTokenIndices) {
+          if (idx >= 0 && idx < preBalances.length && idx < postBalances.length) {
+            coveredIndices.add(idx);
+          }
+        }
+
+        const feeNum = ownerIdx === 0 ? (tx.meta.fee ?? 0) : 0;
+        if (!Number.isSafeInteger(feeNum)) {
+          return {
+            status: 'unverified',
+            signature: params.signature,
+            reason: 'Transaction fee exceeds safe integer precision',
+            slot: tx.slot,
+            blockTime: tx.blockTime ?? null,
+          };
+        }
+
+        let preOwnedLamports = 0n;
+        let postOwnedLamports = 0n;
+        for (const idx of coveredIndices) {
+          const preVal = preBalances[idx];
+          const postVal = postBalances[idx];
+          if (!Number.isSafeInteger(preVal) || !Number.isSafeInteger(postVal)) {
+            return {
+              status: 'unverified',
+              signature: params.signature,
+              reason: 'Transaction lamport balance exceeds safe integer precision',
+              slot: tx.slot,
+              blockTime: tx.blockTime ?? null,
+            };
+          }
+          preOwnedLamports += BigInt(preVal);
+          postOwnedLamports += BigInt(postVal);
+        }
+
+        // For any wallet-owned wSOL token account whose index wasn't covered in pre/postBalances
+        // (e.g. truncated synthetic fixtures), include its signed token delta directly.
+        let uncoveredWsolDelta = 0n;
+        for (const entry of tx.meta.postTokenBalances ?? []) {
+          if (
+            entry.owner === params.walletPubkey &&
+            entry.mint === SOL_MINT &&
+            !coveredIndices.has(entry.accountIndex)
+          ) {
+            uncoveredWsolDelta += BigInt(entry.uiTokenAmount?.amount ?? '0');
+          }
+        }
+        for (const entry of tx.meta.preTokenBalances ?? []) {
+          if (
+            entry.owner === params.walletPubkey &&
+            entry.mint === SOL_MINT &&
+            !coveredIndices.has(entry.accountIndex)
+          ) {
+            uncoveredWsolDelta -= BigInt(entry.uiTokenAmount?.amount ?? '0');
+          }
+        }
+
+        const netSolDelta =
+          postOwnedLamports + BigInt(feeNum) - preOwnedLamports + uncoveredWsolDelta;
+        creditedRaw = netSolDelta > 0n ? netSolDelta : 0n;
+      } else {
+        const preWsol = sumOwnerMintBalance(
+          tx.meta.preTokenBalances,
+          params.walletPubkey,
+          params.outputMint
+        );
+        const postWsol = sumOwnerMintBalance(
+          tx.meta.postTokenBalances,
+          params.walletPubkey,
+          params.outputMint
+        );
+        creditedRaw = postWsol.raw > preWsol.raw ? postWsol.raw - preWsol.raw : 0n;
+      }
     } else {
       const preOut = sumOwnerMintBalance(
         tx.meta.preTokenBalances,
@@ -389,7 +495,7 @@ export class SolanaService {
         params.outputMint
       );
       creditedRaw = postOut.raw >= preOut.raw ? postOut.raw - preOut.raw : 0n;
-      outputDecimals = postOut.decimals || preOut.decimals || 6;
+      outputDecimals = postOut.decimals ?? preOut.decimals ?? 6;
     }
 
     if (spentRaw <= 0n || creditedRaw <= 0n) {
@@ -401,6 +507,32 @@ export class SolanaService {
         slot: tx.slot,
         blockTime: tx.blockTime ?? null,
       };
+    }
+
+    if (params.expectedInAmountRaw && /^\d+$/.test(params.expectedInAmountRaw)) {
+      const expectedIn = BigInt(params.expectedInAmountRaw);
+      if (spentRaw !== expectedIn) {
+        return {
+          status: 'unverified',
+          signature: params.signature,
+          reason: `Confirmed input debit (${spentRaw.toString()}) did not match built swap amount (${expectedIn.toString()})`,
+          slot: tx.slot,
+          blockTime: tx.blockTime ?? null,
+        };
+      }
+    }
+
+    if (params.expectedMinOutRaw && /^\d+$/.test(params.expectedMinOutRaw)) {
+      const expectedMinOut = BigInt(params.expectedMinOutRaw);
+      if (creditedRaw < expectedMinOut) {
+        return {
+          status: 'unverified',
+          signature: params.signature,
+          reason: `Credited payout (${creditedRaw.toString()}) fell below minimum guaranteed floor (${expectedMinOut.toString()})`,
+          slot: tx.slot,
+          blockTime: tx.blockTime ?? null,
+        };
+      }
     }
 
     return {

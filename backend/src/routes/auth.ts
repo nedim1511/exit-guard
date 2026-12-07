@@ -180,8 +180,33 @@ export function createAuthRouter(store: ExitGuardsStore) {
       sessionToken: session.session_token,
       walletPubkey: session.wallet_pubkey,
       verifiedAt: session.verified_at,
+      expiresAt: session.expires_at,
       pushRegistered: Boolean(session.push_token),
     });
+  });
+
+  router.post('/logout', (req, res) => {
+    const headerToken = req.headers['x-session-token'];
+    const authHeader = req.headers.authorization;
+    const bodyToken =
+      typeof req.body?.sessionToken === 'string' ? req.body.sessionToken.trim() : '';
+    const sessionToken =
+      typeof headerToken === 'string' && headerToken.trim()
+        ? headerToken.trim()
+        : typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+          ? authHeader.slice('Bearer '.length).trim()
+          : bodyToken;
+
+    if (!sessionToken) {
+      res.status(401).json({
+        error: 'Session token required to log out',
+        code: 'SESSION_REQUIRED',
+      });
+      return;
+    }
+
+    const revoked = store.revokeDeviceSession(sessionToken);
+    res.json({ ok: true, revoked });
   });
 
   router.post('/push-token', (req, res) => {

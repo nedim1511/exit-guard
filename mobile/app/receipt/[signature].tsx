@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Linking, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useExitGuards } from '@/components/exitguards-provider'
-import { verifySwapReceipt } from '@/lib/api'
+import { ApiError, verifySwapReceipt } from '@/lib/api'
 import { formatExactRawTokenAmount, formatShortAddress, formatTokenAmount } from '@/lib/format'
 import { getOutputMintDecimals, type OutputMintSymbol } from '@/lib/types'
 import {
@@ -92,15 +92,35 @@ export default function ReceiptScreen() {
   const lastValidBlockHeight = params.lastValidBlockHeight ? Number(params.lastValidBlockHeight) : null
   const txMessageHash = Array.isArray(params.txMessageHash) ? params.txMessageHash[0] : params.txMessageHash || null
 
-  const [pollStartedAt, setPollStartedAt] = useState(() => Date.now())
-  const [nowMs, setNowMs] = useState(() => Date.now())
-  const celebratedRef = useRef(false)
+  const receiptIdentity = `${apiBaseUrl}:${signature}:${walletPubkey}:${inputMint}:${outputMint}:${lastValidBlockHeight ?? ''}:${txMessageHash ?? ''}`
+  const [pollState, setPollState] = useState(() => ({
+    identity: receiptIdentity,
+    startedAt: Date.now(),
+    nowMs: Date.now(),
+  }))
+  const celebratedIdentityRef = useRef<string | null>(null)
 
-  const pollElapsedMs = Math.max(0, nowMs - pollStartedAt)
+  const pollStartedAt = pollState.identity === receiptIdentity ? pollState.startedAt : pollState.nowMs
+  const pollElapsedMs =
+    pollState.identity === receiptIdentity ? Math.max(0, pollState.nowMs - pollState.startedAt) : 0
   const pollTimedOut = pollElapsedMs >= MAX_POLL_DURATION_MS
 
+  const resetPollTimer = () => {
+    const t = Date.now()
+    setPollState({ identity: receiptIdentity, startedAt: t, nowMs: t })
+  }
+
   const verifyQuery = useQuery({
-    queryKey: ['verify-receipt', apiBaseUrl, signature, walletPubkey, inputMint, outputMint],
+    queryKey: [
+      'verify-receipt',
+      apiBaseUrl,
+      signature,
+      walletPubkey,
+      inputMint,
+      outputMint,
+      lastValidBlockHeight ?? null,
+      txMessageHash ?? null,
+    ],
     enabled: Boolean(signature && walletPubkey && inputMint),
     queryFn: () =>
       verifySwapReceipt(apiBaseUrl, {
@@ -116,7 +136,11 @@ export default function ReceiptScreen() {
       const status = query.state.data?.status
       if (status && status !== 'pending') return false
       if (Date.now() - pollStartedAt >= MAX_POLL_DURATION_MS) return false
-      return 2500
+      const err = query.state.error
+      if (err instanceof ApiError && err.retryAfterMs) {
+        return Math.max(4000, Math.min(30_000, err.retryAfterMs))
+      }
+      return 4000
     },
   })
 
@@ -124,16 +148,23 @@ export default function ReceiptScreen() {
 
   useEffect(() => {
     if (data?.status && data.status !== 'pending') return
-    const id = setInterval(() => setNowMs(Date.now()), 2500)
+    const id = setInterval(() => {
+      const t = Date.now()
+      setPollState((prev) =>
+        prev.identity === receiptIdentity
+          ? { ...prev, nowMs: t }
+          : { identity: receiptIdentity, startedAt: t, nowMs: t },
+      )
+    }, 2500)
     return () => clearInterval(id)
-  }, [data?.status])
+  }, [data?.status, receiptIdentity])
 
   useEffect(() => {
-    if (data?.status === 'confirmed' && !celebratedRef.current) {
-      celebratedRef.current = true
+    if (data?.status === 'confirmed' && celebratedIdentityRef.current !== receiptIdentity) {
+      celebratedIdentityRef.current = receiptIdentity
       triggerSuccessHaptic()
     }
-  }, [data?.status])
+  }, [data?.status, receiptIdentity])
 
   const timedOutPending = data?.status === 'pending' && pollTimedOut
   const pollProgress = Math.min(0.95, Math.max(0.12, pollElapsedMs / MAX_POLL_DURATION_MS))
@@ -186,9 +217,7 @@ export default function ReceiptScreen() {
                   variant="secondary"
                   label="Check Again"
                   onPress={() => {
-                    const t = Date.now()
-                    setPollStartedAt(t)
-                    setNowMs(t)
+                    resetPollTimer()
                     void verifyQuery.refetch()
                   }}
                 />
@@ -207,15 +236,25 @@ export default function ReceiptScreen() {
               <StatusRing tone="warn" icon="alert" />
               <Text style={[Typography.heading, styles.centerText]}>Transaction Expired</Text>
               <Text style={[Typography.body, styles.centerText]}>
-                {data.reason || 'Nothing was sold. Go back for a fresh quote.'}
+                {data.reason || 'Transaction did not appear before blockhash expiry. Verify on Solscan before retrying.'}
               </Text>
             </View>
-            <NeuButton
-              variant="secondary"
-              label="View on Solscan"
-              rightSlot={<NeuIcon name="external" color={Palette.textPrimary} size={14} />}
-              onPress={() => void Linking.openURL(data.explorerUrl)}
-            />
+            <View style={styles.actionStack}>
+              <NeuButton
+                variant="secondary"
+                label="Check Again"
+                onPress={() => {
+                  resetPollTimer()
+                  void verifyQuery.refetch()
+                }}
+              />
+              <NeuButton
+                variant="ghost"
+                label="View on Solscan"
+                rightSlot={<NeuIcon name="external" color={Palette.textSecondary} size={14} />}
+                onPress={() => void Linking.openURL(data.explorerUrl)}
+              />
+            </View>
           </NeuStateReveal>
         ) : data?.status === 'unverified' ? (
           <NeuStateReveal style={styles.stack}>

@@ -24,6 +24,7 @@ export type QuoteResult =
       minOutRaw: string;
       priceImpactPct: number | null;
       routeLabels: string[];
+      fetchedAt?: number;
     }
   | {
       status: 'no_route';
@@ -35,7 +36,8 @@ export type QuoteResult =
     };
 
 const MAX_QUOTE_CACHE_ENTRIES = 500;
-const QUOTE_CACHE_TTL_MS = 12_000;
+const QUOTE_CACHE_TTL_MS = 40_000;
+const STALE_FALLBACK_TTL_MS = 120_000;
 const BUDGET_WINDOW_MS = 60_000;
 const MAX_TOTAL_REQ_PER_MIN = 55;
 const MAX_SCAN_REQ_PER_MIN = 45; // Always reserve >= 10 req/min for swap builds
@@ -45,7 +47,7 @@ export const MAX_PRIORITY_FEE_LAMPORTS = 1_000_000; // 0.001 SOL cap
 export class JupiterService {
   private readonly quoteCache = new Map<
     string,
-    { result: QuoteResult; expiresAt: number }
+    { result: QuoteResult; fetchedAt: number; expiresAt: number }
   >();
   private readonly requestTimestamps: number[] = [];
 
@@ -94,14 +96,21 @@ export class JupiterService {
     const priority = params.priority ?? (params.fresh ? 'swap' : 'scan');
     const cacheKey = `${params.inputMint}:${params.outputMint}:${params.amountRaw}:${slippageBps}`;
 
-    if (!params.fresh) {
-      const cached = this.quoteCache.get(cacheKey);
-      if (cached && cached.expiresAt > Date.now()) {
-        return cached.result;
-      }
+    const now = Date.now();
+    const cached = this.quoteCache.get(cacheKey);
+    if (!params.fresh && cached && cached.expiresAt > now) {
+      return cached.result;
     }
 
     if (!this.consumeBudget(priority)) {
+      // When scan budget is saturated, serve a recently cached quote instead of failing rows
+      if (
+        !params.fresh &&
+        cached &&
+        now - cached.fetchedAt <= STALE_FALLBACK_TTL_MS
+      ) {
+        return cached.result;
+      }
       return {
         status: 'provider_unavailable',
         reason: 'Jupiter quote budget saturated; retry shortly',
@@ -157,11 +166,25 @@ export class JupiterService {
       }
 
       const data = (await res.json()) as JupiterQuoteResponse;
-      if (!data?.outAmount || !data?.otherAmountThreshold) {
+      if (
+        !data?.outAmount ||
+        !data?.otherAmountThreshold ||
+        !/^\d+$/.test(data.outAmount) ||
+        !/^\d+$/.test(data.otherAmountThreshold)
+      ) {
         return {
           status: 'no_route',
           reason: 'Incomplete route returned by Jupiter',
         };
+      }
+
+      if (BigInt(data.outAmount) <= 0n || BigInt(data.otherAmountThreshold) <= 0n) {
+        const zeroOut: QuoteResult = {
+          status: 'no_route',
+          reason: 'Quote output is zero (position below minimum routable dust)',
+        };
+        this.cacheQuote(cacheKey, zeroOut);
+        return zeroOut;
       }
 
       const routeLabels = Array.from(
@@ -175,6 +198,7 @@ export class JupiterService {
       const impactNum =
         data.priceImpactPct !== undefined ? Number(data.priceImpactPct) : NaN;
 
+      const fetchedAt = Date.now();
       const ok: QuoteResult = {
         status: 'ok',
         quoteResponse: data,
@@ -183,8 +207,9 @@ export class JupiterService {
         minOutRaw: data.otherAmountThreshold,
         priceImpactPct: Number.isFinite(impactNum) ? impactNum : null,
         routeLabels,
+        fetchedAt,
       };
-      this.cacheQuote(cacheKey, ok);
+      this.cacheQuote(cacheKey, ok, fetchedAt);
       return ok;
     } catch (err) {
       return {
@@ -196,20 +221,22 @@ export class JupiterService {
     }
   }
 
-  private cacheQuote(key: string, result: QuoteResult): void {
+  private cacheQuote(key: string, result: QuoteResult, fetchedAt = Date.now()): void {
     if (this.quoteCache.size >= MAX_QUOTE_CACHE_ENTRIES) {
       const oldest = this.quoteCache.keys().next().value;
       if (oldest !== undefined) this.quoteCache.delete(oldest);
     }
     this.quoteCache.set(key, {
       result,
-      expiresAt: Date.now() + QUOTE_CACHE_TTL_MS,
+      fetchedAt,
+      expiresAt: fetchedAt + QUOTE_CACHE_TTL_MS,
     });
   }
 
   async buildSwapTransaction(params: {
     quoteResponse: JupiterQuoteResponse;
     userPublicKey: string;
+    wrapAndUnwrapSol?: boolean;
   }): Promise<{
     swapTransactionBase64: string;
     lastValidBlockHeight: number | null;
@@ -230,7 +257,7 @@ export class JupiterService {
         body: JSON.stringify({
           quoteResponse: params.quoteResponse,
           userPublicKey: params.userPublicKey,
-          wrapAndUnwrapSol: true,
+          wrapAndUnwrapSol: params.wrapAndUnwrapSol ?? true,
           dynamicComputeUnitLimit: true,
           dynamicSlippage: false,
           prioritizationFeeLamports: {

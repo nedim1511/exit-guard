@@ -134,39 +134,52 @@ export class CoinGeckoService {
       }
     }
 
-    for (const batch of chunkArray(missing, 30)) {
-      const joined = batch.map(encodeURIComponent).join(',');
-      const payload = await this.requestJson<{ data?: Array<Record<string, unknown>> }>(
-        `/onchain/networks/solana/tokens/multi/${joined}`
-      );
+    let failedBatches = 0;
+    let firstError: unknown = null;
+    const batches = chunkArray(missing, 30);
 
-      for (const item of payload.data ?? []) {
-        const attrs = (item.attributes ?? {}) as Record<string, unknown>;
-        const rels = (item.relationships ?? {}) as Record<string, unknown>;
-        const topPoolsRel =
-          (rels.top_pools as { data?: Array<{ id?: string }> } | undefined)?.data ?? [];
-        const address = String(attrs.address || stripSolanaPrefix(String(item.id || '')) || '');
-        if (!address) continue;
+    for (const batch of batches) {
+      try {
+        const joined = batch.map(encodeURIComponent).join(',');
+        const payload = await this.requestJson<{ data?: Array<Record<string, unknown>> }>(
+          `/onchain/networks/solana/tokens/multi/${joined}`
+        );
 
-        const info: CoinGeckoTokenInfo = {
-          address,
-          name: typeof attrs.name === 'string' ? attrs.name : null,
-          symbol: typeof attrs.symbol === 'string' ? attrs.symbol : null,
-          decimals: parseNullableNumber(attrs.decimals),
-          imageUrl: typeof attrs.image_url === 'string' ? attrs.image_url : null,
-          priceUsd: parseNullableNumber(attrs.price_usd),
-          totalReserveInUsd: parseNullableNumber(attrs.total_reserve_in_usd),
-          topPoolAddresses: topPoolsRel
-            .map((p) => stripSolanaPrefix(p.id))
-            .filter((p): p is string => Boolean(p)),
-        };
+        for (const item of payload.data ?? []) {
+          const attrs = (item.attributes ?? {}) as Record<string, unknown>;
+          const rels = (item.relationships ?? {}) as Record<string, unknown>;
+          const topPoolsRel =
+            (rels.top_pools as { data?: Array<{ id?: string }> } | undefined)?.data ?? [];
+          const address = String(attrs.address || stripSolanaPrefix(String(item.id || '')) || '');
+          if (!address) continue;
 
-        setBoundedCache(this.tokenCache, address, {
-          value: info,
-          expiresAt: now + 30_000,
-        });
-        result.set(address, info);
+          const info: CoinGeckoTokenInfo = {
+            address,
+            name: typeof attrs.name === 'string' ? attrs.name : null,
+            symbol: typeof attrs.symbol === 'string' ? attrs.symbol : null,
+            decimals: parseNullableNumber(attrs.decimals),
+            imageUrl: typeof attrs.image_url === 'string' ? attrs.image_url : null,
+            priceUsd: parseNullableNumber(attrs.price_usd),
+            totalReserveInUsd: parseNullableNumber(attrs.total_reserve_in_usd),
+            topPoolAddresses: topPoolsRel
+              .map((p) => stripSolanaPrefix(p.id))
+              .filter((p): p is string => Boolean(p)),
+          };
+
+          setBoundedCache(this.tokenCache, address, {
+            value: info,
+            expiresAt: now + 30_000,
+          });
+          result.set(address, info);
+        }
+      } catch (err) {
+        failedBatches += 1;
+        if (!firstError) firstError = err;
       }
+    }
+
+    if (batches.length > 0 && failedBatches === batches.length && result.size === 0) {
+      throw firstError;
     }
 
     return result;
@@ -207,18 +220,31 @@ export class CoinGeckoService {
     const unique = Array.from(new Set(poolAddresses.filter(Boolean)));
     if (unique.length === 0) return result;
 
-    for (const batch of chunkArray(unique, 50)) {
-      const joined = batch.map(encodeURIComponent).join(',');
-      const payload = await this.requestJson<{ data?: Array<Record<string, unknown>> }>(
-        `/onchain/networks/solana/pools/multi/${joined}`
-      );
+    let failedBatches = 0;
+    let firstError: unknown = null;
+    const batches = chunkArray(unique, 50);
 
-      for (const item of payload.data ?? []) {
-        const parsed = this.parsePoolRecord(item);
-        if (parsed) {
-          result.set(parsed.address, parsed);
+    for (const batch of batches) {
+      try {
+        const joined = batch.map(encodeURIComponent).join(',');
+        const payload = await this.requestJson<{ data?: Array<Record<string, unknown>> }>(
+          `/onchain/networks/solana/pools/multi/${joined}`
+        );
+
+        for (const item of payload.data ?? []) {
+          const parsed = this.parsePoolRecord(item);
+          if (parsed) {
+            result.set(parsed.address, parsed);
+          }
         }
+      } catch (err) {
+        failedBatches += 1;
+        if (!firstError) firstError = err;
       }
+    }
+
+    if (batches.length > 0 && failedBatches === batches.length && result.size === 0) {
+      throw firstError;
     }
 
     return result;

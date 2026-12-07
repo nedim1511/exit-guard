@@ -12,10 +12,25 @@ export class ApiError extends Error {
     message: string,
     public readonly status: number,
     public readonly code?: string,
+    public readonly retryAfterMs?: number,
   ) {
     super(message)
     this.name = 'ApiError'
   }
+}
+
+function parseRetryAfterMs(headerVal: string | null): number | undefined {
+  if (!headerVal) return undefined
+  const seconds = Number(headerVal)
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return Math.round(seconds * 1000)
+  }
+  const parsedDate = Date.parse(headerVal)
+  if (Number.isFinite(parsedDate)) {
+    const delta = parsedDate - Date.now()
+    if (delta > 0) return delta
+  }
+  return undefined
 }
 
 async function apiJson<T>(baseUrl: string, path: string, init?: RequestInit): Promise<T> {
@@ -40,6 +55,7 @@ async function apiJson<T>(baseUrl: string, path: string, init?: RequestInit): Pr
         String(data.error || `Request failed (${res.status})`),
         res.status,
         typeof data.code === 'string' ? data.code : undefined,
+        parseRetryAfterMs(res.headers?.get?.('retry-after') ?? null),
       )
     }
     return data as T
@@ -66,25 +82,36 @@ export function fetchWalletScan(
   baseUrl: string,
   walletPubkey: string,
   outputMint: OutputMintSymbol,
+  sessionToken?: string | null,
 ): Promise<WalletScanResponse> {
+  const headers: Record<string, string> = {}
+  if (sessionToken) {
+    headers['x-session-token'] = sessionToken
+  }
   return apiJson<WalletScanResponse>(
     baseUrl,
     `/api/wallet/${encodeURIComponent(walletPubkey)}/scan?outputMint=${encodeURIComponent(outputMint)}`,
+    sessionToken ? { headers } : undefined,
   )
 }
 
 export async function fetchHoldingDetail(
   baseUrl: string,
   mint: string,
-  options: { walletPubkey?: string; outputMint: OutputMintSymbol },
-): Promise<{ attribution: string; holding: ScannedHolding }> {
+  options: { walletPubkey?: string; outputMint: OutputMintSymbol; sessionToken?: string | null },
+): Promise<{ attribution: string; outputPriceUsd?: number | null; holding: ScannedHolding }> {
   const qs = new URLSearchParams({ outputMint: options.outputMint })
   if (options.walletPubkey) {
     qs.set('wallet', options.walletPubkey)
   }
-  return apiJson<{ attribution: string; holding: ScannedHolding }>(
+  const headers: Record<string, string> = {}
+  if (options.sessionToken) {
+    headers['x-session-token'] = options.sessionToken
+  }
+  return apiJson<{ attribution: string; outputPriceUsd?: number | null; holding: ScannedHolding }>(
     baseUrl,
     `/api/holding/${encodeURIComponent(mint)}?${qs.toString()}`,
+    options.sessionToken ? { headers } : undefined,
   )
 }
 
@@ -111,11 +138,22 @@ export function verifyAuthSession(
   sessionToken: string
   walletPubkey: string
   verifiedAt: string
+  expiresAt?: string
   pushRegistered: boolean
 }> {
   return apiJson(baseUrl, '/api/auth/verify-session', {
     method: 'POST',
     body: JSON.stringify(payload),
+  })
+}
+
+export function logoutAuthSession(
+  baseUrl: string,
+  sessionToken: string,
+): Promise<{ ok: boolean; revoked: boolean }> {
+  return apiJson(baseUrl, '/api/auth/logout', {
+    method: 'POST',
+    headers: { 'x-session-token': sessionToken },
   })
 }
 

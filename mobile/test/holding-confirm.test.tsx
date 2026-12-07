@@ -28,6 +28,11 @@ vi.mock('@/components/seeker-wallet-provider', () => ({
   }),
 }))
 
+const exitGuardsMocks = vi.hoisted(() => ({
+  signSession: vi.fn(),
+  clearSession: vi.fn(),
+}))
+
 vi.mock('@/components/exitguards-provider', () => ({
   useExitGuards: () => ({
     apiBaseUrl: 'https://api.exitguards.com',
@@ -35,7 +40,8 @@ vi.mock('@/components/exitguards-provider', () => ({
     setOutputMint: vi.fn(),
     sessionToken: 'session-token-123456',
     isSessionVerified: true,
-    signSession: vi.fn(),
+    signSession: exitGuardsMocks.signSession,
+    clearSession: exitGuardsMocks.clearSession,
     pushToken: null,
   }),
 }))
@@ -140,5 +146,49 @@ describe('HoldingDetailScreen confirm floor guard', () => {
     )
     expect(sendRawTransaction).not.toHaveBeenCalled()
     expect(await screen.findByText(/dropped below your reviewed floor/i)).toBeTruthy()
+  })
+
+  it('allows exiting a token with a valid Jupiter route even when CoinGecko spot price is missing', async () => {
+    apiMocks.fetchHoldingDetail.mockResolvedValueOnce({
+      attribution: 'Data provided by CoinGecko',
+      outputPriceUsd: 1,
+      holding: {
+        mint: '5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupump',
+        symbol: 'LONGTAIL',
+        name: 'Long Tail',
+        decimals: 6,
+        imageUrl: null,
+        tokenProgram: 'spl',
+        rawBalance: '100000000',
+        spendableRaw: '100000000',
+        spendableUi: 100,
+        isFrozen: false,
+        referencePriceUsd: null,
+        referenceValueUsd: null,
+        outputMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+        outputSymbol: 'USDC',
+        executableOutRaw: '42000000',
+        executableOutUi: 42,
+        executableValueUsd: 42,
+        minOutRaw: '41000000',
+        minOutUi: 41,
+        exitGapPct: null,
+        priceImpactPct: 0.05,
+        routeLabels: ['Raydium'],
+        quoteExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+        quoteTtlMs: 45_000,
+        status: 'missing_reference_price',
+        statusReason: 'CoinGecko spot reference price unavailable',
+        pinnedPool: null,
+        watch: { isWatched: false, thresholdPct: 20, lastAlertedAt: null },
+        reserveHistory: [],
+      },
+    })
+
+    const screen = await renderWithProviders(<HoldingDetailScreen />)
+    const openBtn = await screen.findByTestId('open-exit-confirm')
+    expect(openBtn.props.accessibilityState?.disabled).toBe(false)
+    await fireEvent.press(openBtn)
+    expect(await screen.findByTestId('confirm-exit-sign')).toBeTruthy()
   })
 })

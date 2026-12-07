@@ -14,7 +14,14 @@ import React, {
 import { AppState } from 'react-native'
 import { useSeekerWallet } from '@/components/seeker-wallet-provider'
 import { DEFAULT_API_BASE_URL, SAMPLE_DEEP_LINK_MINT, SAMPLE_DEMO_WALLET } from '@/constants/app-config'
-import { ApiError, requestAuthChallenge, sendRemoteTestPush, syncSessionPushToken, verifyAuthSession } from '@/lib/api'
+import {
+  ApiError,
+  logoutAuthSession,
+  requestAuthChallenge,
+  sendRemoteTestPush,
+  syncSessionPushToken,
+  verifyAuthSession,
+} from '@/lib/api'
 import {
   checkExistingNotificationSetup,
   initializeNotificationsAndPushToken,
@@ -32,6 +39,7 @@ interface StoredSession {
   walletPubkey: string
   sessionToken: string
   verifiedAt: string
+  expiresAt?: string
 }
 
 export interface ExitGuardsContextValue {
@@ -106,6 +114,16 @@ export function ExitGuardsProvider({ children }: PropsWithChildren) {
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const retryAttemptRef = useRef(0)
   const isMountedRef = useRef(true)
+  const sessionGenRef = useRef(0)
+  const lastAccountAddressRef = useRef<string | undefined>(account?.address)
+
+  useEffect(() => {
+    if (lastAccountAddressRef.current !== account?.address) {
+      lastAccountAddressRef.current = account?.address
+      sessionGenRef.current += 1
+      lastSyncedPushKey.current = null
+    }
+  }, [account?.address])
 
   useEffect(() => {
     isMountedRef.current = true
@@ -134,8 +152,12 @@ export function ExitGuardsProvider({ children }: PropsWithChildren) {
         }
         if (savedSessionRaw) {
           const parsed = JSON.parse(savedSessionRaw) as StoredSession
-          if (parsed?.sessionToken && parsed?.walletPubkey && parsed?.apiBaseUrl) {
+          const parsedExpiresMs = parsed?.expiresAt ? Date.parse(parsed.expiresAt) : NaN
+          const alreadyExpired = Number.isFinite(parsedExpiresMs) && parsedExpiresMs <= Date.now()
+          if (parsed?.sessionToken && parsed?.walletPubkey && parsed?.apiBaseUrl && !alreadyExpired) {
             setSession(parsed)
+          } else if (alreadyExpired) {
+            void AsyncStorage.removeItem(STORAGE_SESSION).catch(() => {})
           }
         }
         if (savedOnboarding === '1') {
@@ -219,13 +241,41 @@ export function ExitGuardsProvider({ children }: PropsWithChildren) {
   }, [])
 
   const clearSession = useCallback(async () => {
+    sessionGenRef.current += 1
+    const prevSession = activeSessionRef.current
+    lastSyncedPushKey.current = null
+    pendingSyncTargetRef.current = null
     setSession(null)
     await AsyncStorage.removeItem(STORAGE_SESSION).catch(() => {})
+    if (prevSession?.sessionToken) {
+      void logoutAuthSession(prevSession.apiBaseUrl, prevSession.sessionToken).catch(() => {})
+    }
   }, [])
 
   // Bind session strictly to BOTH (apiBaseUrl, walletPubkey).
   const activeSession =
-    account && session && session.walletPubkey === account.address && session.apiBaseUrl === apiBaseUrl ? session : null
+    account && session && session.walletPubkey === account.address && session.apiBaseUrl === apiBaseUrl
+      ? session
+      : null
+
+  // Automatically expire a persisted session when its expiresAt deadline passes.
+  useEffect(() => {
+    if (!session?.expiresAt) return
+    const expiresMs = Date.parse(session.expiresAt)
+    if (!Number.isFinite(expiresMs)) return
+    const remaining = expiresMs - Date.now()
+    const expireNow = () => {
+      setSession((curr) => (curr?.sessionToken === session.sessionToken ? null : curr))
+      void AsyncStorage.removeItem(STORAGE_SESSION).catch(() => {})
+    }
+    if (remaining <= 0) {
+      const id = setTimeout(expireNow, 0)
+      return () => clearTimeout(id)
+    }
+    // Cap timer delay to 24h to avoid JS 32-bit setTimeout overflow
+    const id = setTimeout(expireNow, Math.min(remaining, 24 * 60 * 60 * 1000))
+    return () => clearTimeout(id)
+  }, [session?.expiresAt, session?.sessionToken])
 
   useEffect(() => {
     activeSessionRef.current = activeSession
@@ -259,7 +309,10 @@ export function ExitGuardsProvider({ children }: PropsWithChildren) {
             sessionToken: target.sessionToken,
             pushToken: target.pushToken,
           })
-          lastSyncedPushKey.current = syncKey
+          // Only mark this key as synced if no newer token replaced it while in flight
+          if (!pendingSyncTargetRef.current) {
+            lastSyncedPushKey.current = syncKey
+          }
           retryAttemptRef.current = 0
           if (retryTimerRef.current) {
             clearTimeout(retryTimerRef.current)
@@ -328,7 +381,9 @@ export function ExitGuardsProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (!activeSession || !pushToken) return
     const syncKey = `${apiBaseUrl}:${activeSession.sessionToken}:${pushToken}`
-    if (lastSyncedPushKey.current === syncKey) return
+    // If another sync is currently in flight (e.g. A -> B -> A rotation), still queue A
+    // so it reconciles after B finishes instead of leaving the server on B.
+    if (lastSyncedPushKey.current === syncKey && !syncInFlightRef.current) return
 
     pendingSyncTargetRef.current = {
       apiBaseUrl,
@@ -350,6 +405,8 @@ export function ExitGuardsProvider({ children }: PropsWithChildren) {
 
   const setApiBaseUrl = useCallback(async (next: string) => {
     const cleaned = next.trim().replace(/\/+$/, '')
+    sessionGenRef.current += 1
+    lastSyncedPushKey.current = null
     setApiBaseUrlState(cleaned)
     setSession(null)
     await Promise.all([
@@ -362,36 +419,53 @@ export function ExitGuardsProvider({ children }: PropsWithChildren) {
     if (!account) {
       throw new Error('Connect a wallet first before signing session verification.')
     }
+    const startGen = sessionGenRef.current
+    const targetWallet = account.address
+    const targetOrigin = apiBaseUrl
     setIsSigningSession(true)
     try {
-      const challenge = await requestAuthChallenge(apiBaseUrl, account.address)
+      const challenge = await requestAuthChallenge(targetOrigin, targetWallet)
       const messageBytes = new TextEncoder().encode(challenge.message)
       const signedBytes = await signMessages(messageBytes)
       const signatureBase64 = fromUint8Array(signedBytes)
 
-      const verified = await verifyAuthSession(apiBaseUrl, {
-        walletPubkey: account.address,
+      const verified = await verifyAuthSession(targetOrigin, {
+        walletPubkey: targetWallet,
         nonce: challenge.nonce,
         signatureBase64,
-        pushToken,
+        pushToken: pushTokenRef.current,
       })
 
       const nextSession: StoredSession = {
-        apiBaseUrl,
+        apiBaseUrl: targetOrigin,
         walletPubkey: verified.walletPubkey,
         sessionToken: verified.sessionToken,
         verifiedAt: verified.verifiedAt,
+        ...(verified.expiresAt ? { expiresAt: verified.expiresAt } : {}),
       }
-      if (verified.pushRegistered && pushToken) {
-        lastSyncedPushKey.current = `${apiBaseUrl}:${nextSession.sessionToken}:${pushToken}`
+
+      // Discard stale sign-in completion if wallet disconnected, switched, or origin changed mid-flight
+      if (
+        !isMountedRef.current ||
+        sessionGenRef.current !== startGen ||
+        apiBaseUrlRef.current !== targetOrigin
+      ) {
+        void logoutAuthSession(targetOrigin, nextSession.sessionToken).catch(() => {})
+        throw new Error('Wallet or backend changed while signing; please sign in again.')
+      }
+
+      if (verified.pushRegistered && pushTokenRef.current) {
+        lastSyncedPushKey.current = `${targetOrigin}:${nextSession.sessionToken}:${pushTokenRef.current}`
       }
       setSession(nextSession)
       await AsyncStorage.setItem(STORAGE_SESSION, JSON.stringify(nextSession))
       return nextSession
     } finally {
-      setIsSigningSession(false)
+      if (isMountedRef.current) {
+        setIsSigningSession(false)
+      }
     }
-  }, [account, apiBaseUrl, pushToken, signMessages])
+  }, [account, apiBaseUrl, signMessages])
 
   const triggerLocalTestAlert = useCallback(
     async (opts?: { mint?: string; symbol?: string; isDemo?: boolean; wallet?: string; delaySeconds?: number }) => {

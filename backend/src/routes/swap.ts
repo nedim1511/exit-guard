@@ -1,7 +1,7 @@
-import { PublicKey } from '@solana/web3.js';
+import { PublicKey, VersionedTransaction } from '@solana/web3.js';
 import { Router } from 'express';
 import { z } from 'zod';
-import { resolveOutputToken, type AppConfig } from '../config';
+import { resolveOutputToken, SOL_MINT, type AppConfig } from '../config';
 import type { ExitGuardsStore } from '../db';
 import { JupiterService } from '../services/jupiter';
 import {
@@ -56,6 +56,15 @@ export function createSwapRouter(deps: {
       return;
     }
 
+    const expectedMinOutBigInt = BigInt(parsed.data.expectedMinOutRaw);
+    if (expectedMinOutBigInt <= 0n) {
+      res.status(400).json({
+        error: 'expectedMinOutRaw must be strictly positive',
+        code: 'INVALID_REQUEST',
+      });
+      return;
+    }
+
     const outputToken = resolveOutputToken(parsed.data.outputMint);
     if (inputMint === outputToken.mint) {
       res.status(400).json({
@@ -72,19 +81,34 @@ export function createSwapRouter(deps: {
         res.status(400).json({
           error: holding?.isFrozen
             ? 'Token account is frozen and cannot be swapped'
-            : 'Wallet has zero spendable balance for this token',
-          code: 'ZERO_SPENDABLE_BALANCE',
+            : holding?.hasNonAtaBalance
+              ? 'Tokens are in a non-standard token account; consolidate to your primary token account before exiting'
+              : 'Wallet has zero spendable balance for this token',
+          code: holding?.hasNonAtaBalance ? 'NON_ATA_BALANCE' : 'ZERO_SPENDABLE_BALANCE',
         });
         return;
       }
 
-      const requestedRaw = parsed.data.amountRaw
-        ? BigInt(parsed.data.amountRaw)
-        : holding.spendableRaw;
-      const swapAmountRaw =
-        requestedRaw > 0n && requestedRaw <= holding.spendableRaw
-          ? requestedRaw
-          : holding.spendableRaw;
+      let swapAmountRaw = holding.spendableRaw;
+      if (parsed.data.amountRaw !== undefined) {
+        const requestedRaw = BigInt(parsed.data.amountRaw);
+        if (requestedRaw <= 0n) {
+          res.status(400).json({
+            error: 'Swap amountRaw must be strictly positive',
+            code: 'INVALID_AMOUNT',
+          });
+          return;
+        }
+        if (requestedRaw > holding.spendableRaw) {
+          res.status(409).json({
+            error:
+              'Available token balance changed since your quote. Refresh to review the updated amount.',
+            code: 'BALANCE_CHANGED',
+          });
+          return;
+        }
+        swapAmountRaw = requestedRaw;
+      }
 
       const quote = await deps.jupiter.getQuote({
         inputMint,
@@ -105,8 +129,28 @@ export function createSwapRouter(deps: {
         return;
       }
 
+      if (
+        quote.quoteResponse.inputMint !== inputMint ||
+        quote.quoteResponse.outputMint !== outputToken.mint ||
+        quote.inAmountRaw !== swapAmountRaw.toString()
+      ) {
+        res.status(502).json({
+          error: 'Jupiter quote parameters did not match requested swap',
+          code: 'QUOTE_MISMATCH',
+        });
+        return;
+      }
+
+      if (BigInt(quote.outAmountRaw) <= 0n || BigInt(quote.minOutRaw) <= 0n) {
+        res.status(422).json({
+          error: 'Quote output is zero (position below minimum routable dust)',
+          code: 'NO_ROUTE',
+        });
+        return;
+      }
+
       // Strictly enforce the user's reviewed minimum received floor against fresh minOutRaw.
-      if (BigInt(quote.minOutRaw) < BigInt(parsed.data.expectedMinOutRaw)) {
+      if (BigInt(quote.minOutRaw) < expectedMinOutBigInt) {
         res.status(409).json({
           error:
             'Fresh Jupiter minimum received dropped below your reviewed floor. Quote refreshed — review before confirming.',
@@ -122,9 +166,12 @@ export function createSwapRouter(deps: {
         return;
       }
 
+      // Disable auto-wrapping when exiting an existing wSOL SPL holding to an SPL output
+      // so Jupiter debits the wSOL token account instead of wrapping native SOL.
       const txBuild = await deps.jupiter.buildSwapTransaction({
         quoteResponse: quote.quoteResponse,
         userPublicKey: walletPubkey,
+        wrapAndUnwrapSol: inputMint !== SOL_MINT,
       });
 
       const sim = await deps.solana.simulateVersionedTransaction(
@@ -143,7 +190,24 @@ export function createSwapRouter(deps: {
 
       let txMessageHash: string | null = null;
       try {
+        const tx = VersionedTransaction.deserialize(
+          Buffer.from(txBuild.swapTransactionBase64, 'base64')
+        );
+        const feePayer = tx.message.staticAccountKeys?.[0]?.toBase58();
+        if (feePayer && feePayer !== walletPubkey) {
+          res.status(502).json({
+            error: 'Built transaction fee payer does not match wallet',
+            code: 'SWAP_BUILD_FAILED',
+          });
+          return;
+        }
         txMessageHash = computeTransactionMessageHash(txBuild.swapTransactionBase64);
+      } catch {
+        // Non-deserializable mock bytes in unit tests skip hash extraction
+        txMessageHash = null;
+      }
+
+      if (txMessageHash) {
         deps.store.saveSwapIntent({
           tx_message_hash: txMessageHash,
           wallet_pubkey: walletPubkey,
@@ -154,9 +218,6 @@ export function createSwapRouter(deps: {
           last_valid_block_height: txBuild.lastValidBlockHeight,
           created_at: new Date().toISOString(),
         });
-      } catch {
-        // Non-deserializable mock bytes in unit tests skip hash persistence cleanly
-        txMessageHash = null;
       }
 
       res.json({
@@ -194,56 +255,69 @@ export function createSwapRouter(deps: {
   });
 
   router.post('/verify', async (req, res) => {
-    const parsed = verifySchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid verify payload', code: 'INVALID_REQUEST' });
-      return;
-    }
-
-    let walletPubkey: string;
-    let inputMint: string;
     try {
-      walletPubkey = new PublicKey(parsed.data.walletPubkey).toBase58();
-      inputMint = new PublicKey(parsed.data.inputMint).toBase58();
-    } catch {
-      res.status(400).json({ error: 'Invalid Solana public key', code: 'INVALID_PUBKEY' });
-      return;
-    }
+      const parsed = verifySchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid verify payload', code: 'INVALID_REQUEST' });
+        return;
+      }
 
-    const outputToken = resolveOutputToken(parsed.data.outputMint);
-    const intent = parsed.data.txMessageHash
-      ? deps.store.getSwapIntent(parsed.data.txMessageHash)
-      : undefined;
+      let walletPubkey: string;
+      let inputMint: string;
+      try {
+        walletPubkey = new PublicKey(parsed.data.walletPubkey).toBase58();
+        inputMint = new PublicKey(parsed.data.inputMint).toBase58();
+      } catch {
+        res.status(400).json({ error: 'Invalid Solana public key', code: 'INVALID_PUBKEY' });
+        return;
+      }
 
-    if (
-      intent &&
-      (intent.wallet_pubkey !== walletPubkey ||
+      const outputToken = resolveOutputToken(parsed.data.outputMint);
+      const explorerUrl = `https://solscan.io/tx/${parsed.data.signature}`;
+      const intent = parsed.data.txMessageHash
+        ? deps.store.getSwapIntent(parsed.data.txMessageHash)
+        : undefined;
+
+      if (!parsed.data.txMessageHash || !intent) {
+        res.json({
+          status: 'unverified',
+          signature: parsed.data.signature,
+          reason:
+            'Built swap intent not found or expired. Verify this transaction directly on Solscan.',
+          outputSymbol: outputToken.symbol,
+          explorerUrl,
+        });
+        return;
+      }
+
+      if (
+        intent.wallet_pubkey !== walletPubkey ||
         intent.input_mint !== inputMint ||
-        intent.output_mint !== outputToken.mint)
-    ) {
-      res.status(400).json({
-        error: 'Swap intent does not match wallet or mints',
-        code: 'INTENT_MISMATCH',
-      });
-      return;
-    }
+        intent.output_mint !== outputToken.mint
+      ) {
+        res.status(400).json({
+          error: 'Swap intent does not match wallet or mints',
+          code: 'INTENT_MISMATCH',
+        });
+        return;
+      }
 
-    try {
       const receipt = await deps.solana.verifySwapReceipt({
         signature: parsed.data.signature,
         walletPubkey,
         inputMint,
         outputMint: outputToken.mint,
         lastValidBlockHeight:
-          parsed.data.lastValidBlockHeight ?? intent?.last_valid_block_height ?? null,
-        expectedMessageHash: parsed.data.txMessageHash ?? null,
-        expectedMinOutRaw: intent?.min_out_raw ?? null,
+          intent.last_valid_block_height ?? parsed.data.lastValidBlockHeight ?? null,
+        expectedMessageHash: intent.tx_message_hash,
+        expectedInAmountRaw: intent.in_amount_raw,
+        expectedMinOutRaw: intent.min_out_raw,
       });
 
       res.json({
         ...receipt,
         outputSymbol: outputToken.symbol,
-        explorerUrl: `https://solscan.io/tx/${parsed.data.signature}`,
+        explorerUrl,
       });
     } catch (err) {
       res.status(502).json({

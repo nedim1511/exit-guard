@@ -18,6 +18,22 @@ export interface DeepLinkTarget {
 }
 
 const BASE58_MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
+const DEVICE_PUSH_TOKEN_TIMEOUT_MS = 4_000
+
+async function getDevicePushTokenBounded(): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  try {
+    const tokenResult = await Promise.race([
+      Notifications.getDevicePushTokenAsync(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('FCM token request timed out')), DEVICE_PUSH_TOKEN_TIMEOUT_MS)
+      }),
+    ])
+    return typeof tokenResult?.data === 'string' ? tokenResult.data : null
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
 
 export function configureForegroundNotifications(): void {
   Notifications.setNotificationHandler({
@@ -69,8 +85,7 @@ export async function checkExistingNotificationSetup(): Promise<PushSetupResult>
   }
 
   try {
-    const deviceToken = await Notifications.getDevicePushTokenAsync()
-    const tokenStr = typeof deviceToken?.data === 'string' ? deviceToken.data : null
+    const tokenStr = await getDevicePushTokenBounded()
     if (tokenStr) {
       return {
         permission: 'granted',
@@ -114,8 +129,7 @@ export async function initializeNotificationsAndPushToken(): Promise<PushSetupRe
   }
 
   try {
-    const deviceToken = await Notifications.getDevicePushTokenAsync()
-    const tokenStr = typeof deviceToken?.data === 'string' ? deviceToken.data : null
+    const tokenStr = await getDevicePushTokenBounded()
     if (tokenStr) {
       return {
         permission: 'granted',

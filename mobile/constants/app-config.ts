@@ -5,7 +5,11 @@ export const SAMPLE_DEEP_LINK_MINT = '5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupu
 
 export const SAMPLE_DEMO_WALLET = '95ddWCEqs7bX1vAPFXgAxNKmYkCvpQFiurCk4KWg2AST'
 
-export const DEFAULT_API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL?.trim() || 'http://10.0.2.2:3101'
+const IS_DEV_RUNTIME = typeof __DEV__ !== 'undefined' && __DEV__
+
+export const DEFAULT_API_BASE_URL =
+  process.env.EXPO_PUBLIC_API_BASE_URL?.trim() ||
+  (IS_DEV_RUNTIME ? 'http://10.0.2.2:3101' : 'https://exitguards.com')
 
 export const APP_IDENTITY: DappIdentity = {
   name: 'Exit Guards',

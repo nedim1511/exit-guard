@@ -128,7 +128,8 @@ describe('ExitGuards core services', () => {
         body: expect.stringContaining('2026-12-06 00:00 UTC'),
         data: expect.objectContaining({
           mint: MINT_BONK,
-          url: `exitguards://holding/${MINT_BONK}`,
+          wallet,
+          url: `exitguards://holding/${MINT_BONK}?wallet=${wallet}`,
         }),
       })
     );
@@ -451,8 +452,12 @@ describe('ExitGuards core services', () => {
     });
     expect(wrongPayer.status).toBe('unverified');
 
-    // 4. Unknown tx past lastValidBlockHeight MUST return 'expired'
+    // 4. Unknown tx past lastValidBlockHeight + margin with absent signature status -> 'expired'
     vi.spyOn(solana.connection, 'getTransaction').mockResolvedValueOnce(null);
+    vi.spyOn(solana.connection, 'getSignatureStatuses').mockResolvedValueOnce({
+      context: { slot: 500_000 },
+      value: [null],
+    });
     vi.spyOn(solana.connection, 'getBlockHeight').mockResolvedValueOnce(500_000);
     const expired = await solana.verifySwapReceipt({
       signature: '8'.repeat(88),
@@ -462,5 +467,279 @@ describe('ExitGuards core services', () => {
       lastValidBlockHeight: 499_900,
     });
     expect(expired.status).toBe('expired');
+
+    // 5. Missing getTransaction but signature exists in history -> MUST stay 'pending' (never false 'expired')
+    vi.spyOn(solana.connection, 'getTransaction').mockResolvedValueOnce(null);
+    vi.spyOn(solana.connection, 'getSignatureStatuses').mockResolvedValueOnce({
+      context: { slot: 500_010 },
+      value: [{ slot: 499_890, confirmations: null, err: null, confirmationStatus: 'confirmed' }],
+    });
+    const stillIndexing = await solana.verifySwapReceipt({
+      signature: '9'.repeat(88),
+      walletPubkey: walletStr,
+      inputMint: MINT_BONK,
+      outputMint: OUTPUT_TOKENS.USDC.mint,
+      lastValidBlockHeight: 499_900,
+    });
+    expect(stillIndexing.status).toBe('pending');
+  });
+
+  it('attributes native SOL receipts accurately across wSOL closures, ATA rent, and enforces minOutRaw/inAmountRaw', async () => {
+    const solana = new SolanaService('https://api.mainnet-beta.solana.com');
+    const wallet = Keypair.generate();
+    const walletStr = wallet.publicKey.toBase58();
+    const RENT = 2_039_280;
+    const FEE = 5_000;
+
+    // 1. Pre-existing 0.05 wSOL ATA closed with rent refund during a 0.001 SOL swap -> exact 1,000,000 lamports
+    vi.spyOn(solana.connection, 'getTransaction').mockResolvedValueOnce({
+      slot: 200_001,
+      blockTime: 1_796_551_000,
+      transaction: {
+        message: { staticAccountKeys: [wallet.publicKey, new PublicKey(MINT_BONK)] },
+      },
+      meta: {
+        err: null,
+        fee: FEE,
+        // idx 0: wallet native SOL, idx 1: input ATA (stays open), idx 2: pre-existing wSOL ATA (closed)
+        preBalances: [1_000_000_000, RENT, 50_000_000 + RENT],
+        postBalances: [1_000_000_000 + 50_000_000 + RENT + 1_000_000 - FEE, RENT, 0],
+        preTokenBalances: [
+          {
+            accountIndex: 1,
+            mint: MINT_BONK,
+            owner: walletStr,
+            uiTokenAmount: { amount: '5000000', decimals: 6, uiAmount: 5 },
+          },
+          {
+            accountIndex: 2,
+            mint: OUTPUT_TOKENS.SOL.mint,
+            owner: walletStr,
+            uiTokenAmount: { amount: '50000000', decimals: 9, uiAmount: 0.05 },
+          },
+        ],
+        postTokenBalances: [
+          {
+            accountIndex: 1,
+            mint: MINT_BONK,
+            owner: walletStr,
+            uiTokenAmount: { amount: '0', decimals: 6, uiAmount: 0 },
+          },
+        ],
+      },
+    } as never);
+
+    const wsolCloseRes = await solana.verifySwapReceipt({
+      signature: 'a'.repeat(88),
+      walletPubkey: walletStr,
+      inputMint: MINT_BONK,
+      outputMint: OUTPUT_TOKENS.SOL.mint,
+      expectedInAmountRaw: '5000000',
+      expectedMinOutRaw: '950000',
+    });
+    expect(wsolCloseRes.status).toBe('confirmed');
+    if (wsolCloseRes.status === 'confirmed') {
+      expect(wsolCloseRes.creditedRaw).toBe('1000000');
+      expect(wsolCloseRes.spentRaw).toBe('5000000');
+    }
+
+    // 2. Wallet pays persistent rent for a newly created wallet-owned ATA during 0.001 SOL swap -> still confirmed 1,000,000
+    vi.spyOn(solana.connection, 'getTransaction').mockResolvedValueOnce({
+      slot: 200_002,
+      blockTime: 1_796_551_010,
+      transaction: {
+        message: { staticAccountKeys: [wallet.publicKey, new PublicKey(MINT_BONK)] },
+      },
+      meta: {
+        err: null,
+        fee: FEE,
+        preBalances: [1_000_000_000, RENT, 0],
+        postBalances: [1_000_000_000 + 1_000_000 - RENT - FEE, RENT, RENT],
+        preTokenBalances: [
+          {
+            accountIndex: 1,
+            mint: MINT_BONK,
+            owner: walletStr,
+            uiTokenAmount: { amount: '5000000', decimals: 6, uiAmount: 5 },
+          },
+        ],
+        postTokenBalances: [
+          {
+            accountIndex: 1,
+            mint: MINT_BONK,
+            owner: walletStr,
+            uiTokenAmount: { amount: '0', decimals: 6, uiAmount: 0 },
+          },
+          {
+            accountIndex: 2,
+            mint: OUTPUT_TOKENS.USDC.mint,
+            owner: walletStr,
+            uiTokenAmount: { amount: '0', decimals: 6, uiAmount: 0 },
+          },
+        ],
+      },
+    } as never);
+
+    const rentPaidRes = await solana.verifySwapReceipt({
+      signature: 'b'.repeat(88),
+      walletPubkey: walletStr,
+      inputMint: MINT_BONK,
+      outputMint: OUTPUT_TOKENS.SOL.mint,
+      expectedInAmountRaw: '5000000',
+      expectedMinOutRaw: '950000',
+    });
+    expect(rentPaidRes.status).toBe('confirmed');
+    if (rentPaidRes.status === 'confirmed') {
+      expect(rentPaidRes.creditedRaw).toBe('1000000');
+    }
+
+    // 3. Payout below expectedMinOutRaw MUST return 'unverified'
+    vi.spyOn(solana.connection, 'getTransaction').mockResolvedValueOnce({
+      slot: 200_003,
+      blockTime: 1_796_551_020,
+      transaction: {
+        message: { staticAccountKeys: [wallet.publicKey] },
+      },
+      meta: {
+        err: null,
+        fee: FEE,
+        preBalances: [1_000_000_000],
+        postBalances: [1_000_000_000 + 500_000 - FEE],
+        preTokenBalances: [
+          {
+            accountIndex: 1,
+            mint: MINT_BONK,
+            owner: walletStr,
+            uiTokenAmount: { amount: '5000000', decimals: 6, uiAmount: 5 },
+          },
+        ],
+        postTokenBalances: [
+          {
+            accountIndex: 1,
+            mint: MINT_BONK,
+            owner: walletStr,
+            uiTokenAmount: { amount: '0', decimals: 6, uiAmount: 0 },
+          },
+        ],
+      },
+    } as never);
+
+    const belowFloor = await solana.verifySwapReceipt({
+      signature: 'c'.repeat(88),
+      walletPubkey: walletStr,
+      inputMint: MINT_BONK,
+      outputMint: OUTPUT_TOKENS.SOL.mint,
+      expectedInAmountRaw: '5000000',
+      expectedMinOutRaw: '950000',
+    });
+    expect(belowFloor.status).toBe('unverified');
+  });
+
+  it('retries only the failed device on partial fanout failure and ignores stale-pool completions after repin', async () => {
+    const db = createDatabase(':memory:');
+    const store = new ExitGuardsStore(db);
+    const wallet = Keypair.generate().publicKey.toBase58();
+    const nowIso = new Date().toISOString();
+    const futureIso = new Date(Date.now() + 3_600_000).toISOString();
+
+    store.createDeviceSession({
+      sessionToken: 'sess-a',
+      walletPubkey: wallet,
+      pushToken: 'tok-device-a',
+      nowIso,
+      expiresAt: futureIso,
+    });
+    store.createDeviceSession({
+      sessionToken: 'sess-b',
+      walletPubkey: wallet,
+      pushToken: 'tok-device-b',
+      nowIso,
+      expiresAt: futureIso,
+    });
+    store.pinMintPool({
+      poolAddress: POOL_A,
+      mint: MINT_BONK,
+      poolName: 'BONK / SOL',
+      reserveUsd: 100_000,
+      nowIso,
+      source: 'user',
+    });
+    store.upsertDeviceWatch({
+      walletPubkey: wallet,
+      pushToken: 'tok-device-a',
+      mint: MINT_BONK,
+      poolAddress: POOL_A,
+      thresholdPct: 20,
+      baselineReserveUsd: 100_000,
+      nowIso,
+    });
+
+    const poolDropSample = new Map([
+      [
+        POOL_A,
+        {
+          address: POOL_A,
+          name: 'BONK / SOL',
+          reserveInUsd: 70_000,
+          poolCreatedAt: null,
+          baseTokenAddress: MINT_BONK,
+          quoteTokenAddress: null,
+          baseTokenPriceUsd: 0.00001,
+          quoteTokenPriceUsd: 100,
+        },
+      ],
+    ]);
+    const getPoolsMulti = vi.fn().mockResolvedValue(poolDropSample);
+    const sendAlert = vi.fn().mockImplementation(async ({ pushToken }: { pushToken: string }) => {
+      if (pushToken === 'tok-device-a') {
+        return { sent: true, provider: 'fcm', messageId: 'ok-a' };
+      }
+      return { sent: false, provider: 'fcm', reason: 'Transient error' };
+    });
+
+    const poller = new ReservePollerService(
+      loadConfig({ sqlitePath: ':memory:', demoWalletPubkey: '' }),
+      store,
+      { getPoolsMulti } as unknown as CoinGeckoService,
+      { sendAlert } as unknown as PushService,
+      { scanWallet: vi.fn() } as unknown as ScannerService
+    );
+
+    // Cycle 1: A succeeds, B fails -> watch remains alert_active=0 so B can retry
+    await poller.runCycle();
+    expect(store.getWatchesForWallet(wallet)[0].alert_active).toBe(0);
+    expect(sendAlert).toHaveBeenCalledTimes(2);
+
+    // Unblock retry backoff and let B succeed on Cycle 2 -> MUST retry ONLY B, not A!
+    db.prepare('UPDATE device_watches SET last_attempt_at = NULL').run();
+    sendAlert.mockClear();
+    sendAlert.mockResolvedValue({ sent: true, provider: 'fcm', messageId: 'ok-b' });
+
+    await poller.runCycle();
+    expect(sendAlert).toHaveBeenCalledTimes(1);
+    expect(sendAlert).toHaveBeenCalledWith(expect.objectContaining({ pushToken: 'tok-device-b' }));
+    expect(store.getWatchesForWallet(wallet)[0].alert_active).toBe(1);
+
+    // Stale-pool completion guard: repin to POOL_B, then try marking delivered for old POOL_A
+    const oldBaselineAt = store.getWatchesForWallet(wallet)[0].baseline_at;
+    const watchId = store.getWatchesForWallet(wallet)[0].id;
+    store.pinMintPool({
+      poolAddress: POOL_B,
+      mint: MINT_BONK,
+      poolName: 'BONK / USDC',
+      reserveUsd: 150_000,
+      nowIso: new Date(Date.now() + 5_000).toISOString(),
+      source: 'user',
+    });
+    expect(store.getWatchesForWallet(wallet)[0].alert_active).toBe(0);
+
+    const staleWrite = store.markWatchAlertDelivered(
+      watchId,
+      new Date(Date.now() + 6_000).toISOString(),
+      POOL_A,
+      oldBaselineAt
+    );
+    expect(staleWrite).toBe(false);
+    expect(store.getWatchesForWallet(wallet)[0].alert_active).toBe(0);
   });
 });

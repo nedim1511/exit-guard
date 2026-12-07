@@ -49,10 +49,12 @@ export interface ScannedHolding {
   spendableRaw: string
   spendableUi: number
   isFrozen: boolean
+  hasNonAtaBalance?: boolean
   referencePriceUsd: number | null
   referenceValueUsd: number | null
   outputMint: string
   outputSymbol: OutputMintSymbol
+  outputPriceUsd?: number | null
   executableOutRaw: string | null
   executableOutUi: number | null
   executableValueUsd: number | null
@@ -62,6 +64,7 @@ export interface ScannedHolding {
   priceImpactPct: number | null
   routeLabels: string[]
   quoteExpiresAt: string | null
+  quoteTtlMs?: number | null
   status: HoldingQuoteStatus
   statusReason: string | null
   pinnedPool: PinnedPoolSummary | null
@@ -77,6 +80,7 @@ export interface WalletScanResponse {
   outputPriceUsd: number | null
   scannedAt: string
   totalSplHoldings: number
+  alreadyInOutputCount?: number
   returnedCount: number
   attribution: string
   holdings: ScannedHolding[]

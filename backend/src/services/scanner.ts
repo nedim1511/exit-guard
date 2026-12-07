@@ -16,6 +16,8 @@ import { JupiterService } from './jupiter';
 import { rawToUi, SolanaService, type SplHolding } from './solana';
 
 const MAX_CANDIDATE_MINTS_PER_SCAN = 150;
+const SCAN_CACHE_TTL_MS = 25_000;
+const MAX_SCAN_CACHE_ENTRIES = 100;
 
 async function mapWithConcurrency<T, R>(
   items: T[],
@@ -54,7 +56,7 @@ function computeReserveChangePct(
 }
 
 export class ScannerService {
-  private readonly demoCache = new Map<
+  private readonly scanCache = new Map<
     string,
     { response: WalletScanResponse; expiresAt: number }
   >();
@@ -67,25 +69,66 @@ export class ScannerService {
     private readonly jupiter: JupiterService
   ) {}
 
+  private overlayWatchState(
+    response: WalletScanResponse,
+    walletPubkey: string,
+    includeWatchState: boolean
+  ): WalletScanResponse {
+    const watchesByMint = includeWatchState
+      ? new Map(this.store.getWatchesForWallet(walletPubkey).map((w) => [w.mint, w]))
+      : new Map<string, DeviceWatchRow>();
+    const now = Date.now();
+    return {
+      ...response,
+      holdings: response.holdings.map((h) => {
+        const watchRow = watchesByMint.get(h.mint) ?? null;
+        const remainingTtl =
+          h.quoteExpiresAt !== null
+            ? Math.max(0, new Date(h.quoteExpiresAt).getTime() - now)
+            : null;
+        return {
+          ...h,
+          quoteTtlMs: remainingTtl,
+          watch: {
+            isWatched: Boolean(watchRow),
+            thresholdPct: watchRow?.threshold_pct ?? this.config.watchThresholdPct,
+            lastAlertedAt: watchRow?.last_alerted_at ?? null,
+          },
+        };
+      }),
+    };
+  }
+
   async scanWallet(params: {
     walletPubkey: string;
     outputSymbol?: OutputMintSymbol;
     isDemo?: boolean;
+    includeWatchState?: boolean;
   }): Promise<WalletScanResponse> {
     const pubkey = new PublicKey(params.walletPubkey).toBase58();
     const outputToken = resolveOutputToken(params.outputSymbol);
     const isDemo = Boolean(params.isDemo);
+    const includeWatchState = Boolean(params.includeWatchState);
+    const cacheKey = `${isDemo ? 'demo' : pubkey}:${outputToken.symbol}`;
 
-    if (isDemo) {
-      const cached = this.demoCache.get(outputToken.symbol);
-      if (cached && cached.expiresAt > Date.now()) {
-        return cached.response;
-      }
+    const cached = this.scanCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return this.overlayWatchState(cached.response, pubkey, includeWatchState);
     }
 
     const allHoldings = await this.solana.getSplHoldings(pubkey);
+    const alreadyInOutputCount = allHoldings.filter(
+      (h) => h.mint === outputToken.mint && h.rawBalance > 0n
+    ).length;
     const candidateHoldings = allHoldings
       .filter((h) => h.mint !== outputToken.mint && h.rawBalance > 0n)
+      // Prioritize spendable ATA holdings over frozen/non-ATA dust before applying safety cap
+      .sort((a, b) => {
+        const aSpendable = a.spendableRaw > 0n ? 1 : 0;
+        const bSpendable = b.spendableRaw > 0n ? 1 : 0;
+        if (aSpendable !== bSpendable) return bSpendable - aSpendable;
+        return b.spendableUi - a.spendableUi;
+      })
       .slice(0, MAX_CANDIDATE_MINTS_PER_SCAN);
 
     const allMints = candidateHoldings.map((h) => h.mint);
@@ -114,9 +157,9 @@ export class ScannerService {
       })
       .slice(0, this.config.topHoldingsLimit);
 
-    const watchesByMint = new Map(
-      this.store.getWatchesForWallet(pubkey).map((w) => [w.mint, w])
-    );
+    const watchesByMint = includeWatchState
+      ? new Map(this.store.getWatchesForWallet(pubkey).map((w) => [w.mint, w]))
+      : new Map<string, DeviceWatchRow>();
 
     const pinnedPools = await this.resolveAndPinPools(
       ranked.map((r) => ({ mint: r.holding.mint, tokenInfo: r.tokenInfo })),
@@ -146,17 +189,20 @@ export class ScannerService {
       totalSplHoldings: allHoldings.filter(
         (h) => h.mint !== outputToken.mint && h.rawBalance > 0n
       ).length,
+      alreadyInOutputCount,
       returnedCount: holdings.length,
       attribution: 'Data provided by CoinGecko',
       holdings,
     };
 
-    if (isDemo) {
-      this.demoCache.set(outputToken.symbol, {
-        response,
-        expiresAt: Date.now() + 20_000,
-      });
+    if (this.scanCache.size >= MAX_SCAN_CACHE_ENTRIES) {
+      const oldest = this.scanCache.keys().next().value;
+      if (oldest !== undefined) this.scanCache.delete(oldest);
     }
+    this.scanCache.set(cacheKey, {
+      response,
+      expiresAt: Date.now() + SCAN_CACHE_TTL_MS,
+    });
 
     return response;
   }
@@ -165,12 +211,14 @@ export class ScannerService {
     mint: string;
     walletPubkey?: string;
     outputSymbol?: OutputMintSymbol;
+    includeWatchState?: boolean;
   }): Promise<ScannedHolding> {
     const mint = new PublicKey(params.mint).toBase58();
     const outputToken = resolveOutputToken(params.outputSymbol);
     const walletPubkey = params.walletPubkey
       ? new PublicKey(params.walletPubkey).toBase58()
       : null;
+    const includeWatchState = Boolean(params.includeWatchState);
 
     const [{ map: tokenInfoMap, providerUnavailable: cgUnavailable }, allHoldings] =
       await Promise.all([
@@ -193,13 +241,15 @@ export class ScannerService {
       spendableUi: 0,
       tokenProgram: 'spl',
       isFrozen: false,
+      hasNonAtaBalance: false,
     };
 
-    const watchRow = walletPubkey
-      ? this.store
-          .getWatchesForWallet(walletPubkey)
-          .find((w) => w.mint === mint) ?? null
-      : null;
+    const watchRow =
+      walletPubkey && includeWatchState
+        ? this.store
+            .getWatchesForWallet(walletPubkey)
+            .find((w) => w.mint === mint) ?? null
+        : null;
 
     const watchesByMint = new Map<string, DeviceWatchRow>();
     if (watchRow) watchesByMint.set(mint, watchRow);
@@ -322,30 +372,33 @@ export class ScannerService {
         poolInfo = undefined;
       }
 
+      // Never allow an unauthenticated scan/demo request to repin a mint that has active
+      // user watches — only an explicit 'user' watch registration may switch a watched mint's pool.
+      const keepExistingDueToWatch =
+        existingPinned &&
+        poolInfo &&
+        poolInfo.address !== existingPinned.pool_address &&
+        source !== 'user' &&
+        this.store.hasWatchesForMint(item.mint);
+
       // Avoid spurious baseline resets when an already-pinned pool is still active
       // and a competing pool is not meaningfully larger (>10% higher reserve).
-      if (
+      const keepExistingDueToThreshold =
         existingPinned &&
         poolInfo &&
         poolInfo.reserveInUsd !== null &&
         poolInfo.address !== existingPinned.pool_address &&
         existingPinned.last_reserve_usd >= 10 &&
-        poolInfo.reserveInUsd <= existingPinned.last_reserve_usd * 1.1
-      ) {
+        poolInfo.reserveInUsd <= existingPinned.last_reserve_usd * 1.1;
+
+      if (keepExistingDueToWatch || keepExistingDueToThreshold) {
         const pinnedFresh = poolInfoByAddress.get(existingPinned.pool_address);
         if (pinnedFresh && pinnedFresh.reserveInUsd !== null) {
           poolInfo = pinnedFresh;
         } else {
-          poolInfo = {
-            address: existingPinned.pool_address,
-            name: existingPinned.pool_name,
-            reserveInUsd: existingPinned.last_reserve_usd,
-            poolCreatedAt: null,
-            baseTokenAddress: null,
-            quoteTokenAddress: null,
-            baseTokenPriceUsd: null,
-            quoteTokenPriceUsd: null,
-          };
+          // Do NOT stamp a stale cached reserve with a fresh last_checked_at;
+          // fall through to the existingPinned branch to preserve its real timestamp.
+          poolInfo = undefined;
         }
       }
 
@@ -371,12 +424,15 @@ export class ScannerService {
           });
         }
 
-        const effectiveBaselineUsd =
-          watch && !resetBaseline && watch.baseline_reserve_usd > 0
+        // On repin, match the exact newly adopted reserve & timestamp written to device_watches
+        const effectiveBaselineUsd = resetBaseline
+          ? poolInfo.reserveInUsd
+          : watch && watch.baseline_reserve_usd > 0
             ? watch.baseline_reserve_usd
             : pool.baseline_reserve_usd;
-        const effectiveBaselineAt =
-          watch && !resetBaseline && watch.baseline_at
+        const effectiveBaselineAt = resetBaseline
+          ? nowIso
+          : watch && watch.baseline_at
             ? watch.baseline_at
             : pool.baseline_at;
 
@@ -442,7 +498,7 @@ export class ScannerService {
       watchRow,
     } = params;
 
-    const decimals = holding.decimals || tokenInfo?.decimals || 6;
+    const decimals = holding.decimals ?? tokenInfo?.decimals ?? 6;
     const referencePriceUsd = tokenInfo?.priceUsd ?? null;
     const referenceValueUsd =
       referencePriceUsd !== null ? holding.spendableUi * referencePriceUsd : null;
@@ -471,10 +527,12 @@ export class ScannerService {
       spendableRaw: holding.spendableRaw.toString(),
       spendableUi: holding.spendableUi,
       isFrozen: holding.isFrozen,
+      hasNonAtaBalance: Boolean(holding.hasNonAtaBalance),
       referencePriceUsd,
       referenceValueUsd,
       outputMint: outputToken.mint,
       outputSymbol: outputToken.symbol,
+      outputPriceUsd,
       executableOutRaw: null,
       executableOutUi: null,
       executableValueUsd: null,
@@ -484,6 +542,7 @@ export class ScannerService {
       priceImpactPct: null,
       routeLabels: [],
       quoteExpiresAt: null,
+      quoteTtlMs: null,
       status: 'no_route',
       statusReason: null,
       pinnedPool,
@@ -508,6 +567,12 @@ export class ScannerService {
     }
 
     if (holding.spendableRaw <= 0n) {
+      if (holding.hasNonAtaBalance) {
+        base.status = 'no_balance';
+        base.statusReason =
+          'Tokens are in a non-standard token account; move to your primary account to exit';
+        return base;
+      }
       base.status = coingeckoUnavailable ? 'provider_unavailable' : 'no_balance';
       base.statusReason = coingeckoUnavailable
         ? 'CoinGecko market data temporarily unavailable'
@@ -542,9 +607,10 @@ export class ScannerService {
       base.minOutUi = minOutUi;
       base.priceImpactPct = quote.priceImpactPct;
       base.routeLabels = quote.routeLabels;
-      base.quoteExpiresAt = new Date(
-        Date.now() + this.config.quoteTtlMs
-      ).toISOString();
+      const fetchedAt = quote.fetchedAt ?? Date.now();
+      const expiresAtMs = fetchedAt + this.config.quoteTtlMs;
+      base.quoteExpiresAt = new Date(expiresAtMs).toISOString();
+      base.quoteTtlMs = Math.max(0, expiresAtMs - Date.now());
 
       if (coingeckoUnavailable && referencePriceUsd === null) {
         base.status = 'provider_unavailable';

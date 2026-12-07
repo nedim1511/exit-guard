@@ -41,6 +41,8 @@ import { Palette, Radii, Spacing, TabularNums, Typography } from '@/theme/tokens
 const QUOTE_TTL_BASELINE_SECONDS = 45
 
 interface ReviewedConfirmQuote {
+  walletPubkey: string
+  apiBaseUrl: string
   inputMint: string
   symbol: string
   outputSymbol: OutputMintSymbol
@@ -50,13 +52,15 @@ interface ReviewedConfirmQuote {
   minOutRaw: string
   routeLabels: string[]
   quoteExpiresAt: string
+  localExpiresAtMs: number
 }
 
 function getDetailGapMeta(
   exitGapPct: number | null,
-): { label: string; tone: StatusTone; glow: GlowTone; barColor: string; keptPct: number } | null {
+): { label: string; tone: StatusTone; glow: GlowTone; barColor: string; keptPct: number; barProgress: number } | null {
   if (exitGapPct === null || !Number.isFinite(exitGapPct)) return null
-  const keptPct = Math.max(0, Math.min(100, 100 - exitGapPct))
+  const keptPct = Math.max(0, 100 - exitGapPct)
+  const barProgress = Math.max(0, Math.min(1, keptPct / 100))
   if (exitGapPct >= 15) {
     return {
       label: `-${exitGapPct.toFixed(1)}% vs paper · High slippage`,
@@ -64,6 +68,7 @@ function getDetailGapMeta(
       glow: 'danger',
       barColor: Palette.error,
       keptPct,
+      barProgress,
     }
   }
   if (exitGapPct >= 5) {
@@ -73,6 +78,7 @@ function getDetailGapMeta(
       glow: 'warning',
       barColor: Palette.warning,
       keptPct,
+      barProgress,
     }
   }
   if (exitGapPct >= 0.1) {
@@ -82,6 +88,7 @@ function getDetailGapMeta(
       glow: 'emerald',
       barColor: Palette.accent,
       keptPct,
+      barProgress,
     }
   }
   if (exitGapPct <= -0.1) {
@@ -90,7 +97,8 @@ function getDetailGapMeta(
       tone: 'good',
       glow: 'emerald',
       barColor: Palette.accent,
-      keptPct: 100,
+      keptPct,
+      barProgress: 1,
     }
   }
   return {
@@ -99,6 +107,7 @@ function getDetailGapMeta(
     glow: 'emerald',
     barColor: Palette.accent,
     keptPct: 100,
+    barProgress: 1,
   }
 }
 
@@ -151,40 +160,70 @@ export default function HoldingDetailScreen() {
     mint,
     isDemo: isDemoParam,
     wallet: walletParam,
-    outputPriceUsd: outputPriceParam,
   } = useLocalSearchParams<{
     mint: string
     isDemo?: string
     wallet?: string
-    outputPriceUsd?: string
   }>()
   const router = useRouter()
   const queryClient = useQueryClient()
   const { account, connect, sendRawTransaction } = useSeekerWallet()
-  const { apiBaseUrl, outputMint, setOutputMint, sessionToken, isSessionVerified, signSession, pushToken } =
-    useExitGuards()
+  const {
+    apiBaseUrl,
+    outputMint,
+    setOutputMint,
+    sessionToken,
+    isSessionVerified,
+    signSession,
+    clearSession,
+    pushToken,
+  } = useExitGuards()
 
   const [nowMs, setNowMs] = useState(() => Date.now())
-  const [reviewedQuote, setReviewedQuote] = useState<ReviewedConfirmQuote | null>(null)
+  const [reviewedQuoteState, setReviewedQuote] = useState<ReviewedConfirmQuote | null>(null)
   const [isExecuting, setIsExecuting] = useState(false)
   const [isTogglingWatch, setIsTogglingWatch] = useState(false)
   const [showDetails, setShowDetails] = useState(false)
   const [toast, setToast] = useState<{ message: string; tone: 'info' | 'warning' | 'error' } | null>(null)
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
+  const mountedRef = useRef(true)
+  const activeWalletRef = useRef<string | undefined>(account?.address)
+  const activeApiUrlRef = useRef<string>(apiBaseUrl)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    activeWalletRef.current = account?.address
+    activeApiUrlRef.current = apiBaseUrl
+  }, [account?.address, apiBaseUrl])
+
+  // Bind reviewed quote strictly to the active wallet & API origin without cascading effect setState
+  const reviewedQuote =
+    reviewedQuoteState &&
+    reviewedQuoteState.walletPubkey === account?.address &&
+    reviewedQuoteState.apiBaseUrl === apiBaseUrl
+      ? reviewedQuoteState
+      : null
 
   const mintStr = Array.isArray(mint) ? mint[0] : mint || ''
   const isDemoView = (Array.isArray(isDemoParam) ? isDemoParam[0] : isDemoParam) === '1'
   const demoWalletStr = Array.isArray(walletParam) ? walletParam[0] : walletParam || ''
-  const passedOutputPrice = Number(Array.isArray(outputPriceParam) ? outputPriceParam[0] : outputPriceParam || '')
   const queryWallet = isDemoView && demoWalletStr ? demoWalletStr : account?.address
+  const detailSessionToken = !isDemoView && account && queryWallet === account.address ? sessionToken : null
 
   const holdingQuery = useQuery({
-    queryKey: ['holding', apiBaseUrl, mintStr, queryWallet ?? 'none', outputMint],
+    queryKey: ['holding', apiBaseUrl, mintStr, queryWallet ?? 'none', outputMint, Boolean(detailSessionToken)],
     enabled: Boolean(mintStr),
     queryFn: () =>
       fetchHoldingDetail(apiBaseUrl, mintStr, {
         walletPubkey: queryWallet,
         outputMint,
+        sessionToken: detailSessionToken,
       }),
     retry: 1,
   })
@@ -196,63 +235,98 @@ export default function HoldingDetailScreen() {
     return () => clearInterval(id)
   }, [])
 
+  // Derive local expiry from server-provided relative quoteTtlMs when available
+  // so device clock skew cannot trigger an infinite refresh loop.
   const quoteExpiresAt = holding?.quoteExpiresAt ?? null
-  const quoteExpiresMs = quoteExpiresAt ? new Date(quoteExpiresAt).getTime() : null
+  const quoteExpiresMs =
+    holding && typeof holding.quoteTtlMs === 'number' && Number.isFinite(holding.quoteTtlMs) && holdingQuery.dataUpdatedAt > 0
+      ? holdingQuery.dataUpdatedAt + holding.quoteTtlMs
+      : quoteExpiresAt
+        ? new Date(quoteExpiresAt).getTime()
+        : null
+  const hasPositiveMinOut = Boolean(
+    holding?.minOutRaw && /^\d+$/.test(holding.minOutRaw) && BigInt(holding.minOutRaw) > 0n,
+  )
+  const hasValidQuote = Boolean(hasPositiveMinOut && quoteExpiresMs !== null)
   const quoteSecondsLeft = quoteExpiresMs !== null ? Math.max(0, Math.ceil((quoteExpiresMs - nowMs) / 1000)) : null
-  const isQuoteExpired = holding?.status === 'executable' && quoteSecondsLeft !== null && quoteSecondsLeft === 0
+  const isQuoteExpired = hasValidQuote && quoteSecondsLeft !== null && quoteSecondsLeft === 0
 
-  const isReviewedExpired = Boolean(reviewedQuote && nowMs >= new Date(reviewedQuote.quoteExpiresAt).getTime())
+  const isReviewedExpired = Boolean(reviewedQuote && nowMs >= reviewedQuote.localExpiresAtMs)
 
   // Auto-refresh at most once per expired quote timestamp so offline failures never loop
   const lastAutoRefreshedAt = useRef<string | null>(null)
   const { isFetching, refetch } = holdingQuery
   useEffect(() => {
-    if (isQuoteExpired && quoteExpiresAt && !isFetching && lastAutoRefreshedAt.current !== quoteExpiresAt) {
-      lastAutoRefreshedAt.current = quoteExpiresAt
+    const quoteKey = `${quoteExpiresAt ?? ''}:${holdingQuery.dataUpdatedAt}`
+    if (isQuoteExpired && quoteExpiresAt && !isFetching && lastAutoRefreshedAt.current !== quoteKey) {
+      lastAutoRefreshedAt.current = quoteKey
       void refetch()
     }
-  }, [isQuoteExpired, quoteExpiresAt, isFetching, refetch])
+  }, [isQuoteExpired, quoteExpiresAt, holdingQuery.dataUpdatedAt, isFetching, refetch])
+
+  const handleConnectWallet = async () => {
+    try {
+      await connect()
+    } catch (err) {
+      if (!(err instanceof SeekerConnectError && err.code === 'cancelled')) {
+        setToast({ message: err instanceof Error ? err.message : 'Wallet connection failed', tone: 'error' })
+      }
+    }
+  }
 
   const handleToggleWatch = async () => {
-    if (!holding) return
+    if (!holding || isDemoView) return
     setErrorBanner(null)
 
     if (!account) {
-      try {
-        await connect()
-      } catch (err) {
-        if (!(err instanceof SeekerConnectError && err.code === 'cancelled')) {
-          setToast({ message: err instanceof Error ? err.message : 'Connect wallet first', tone: 'error' })
-        }
-        return
-      }
+      await handleConnectWallet()
       return
     }
 
     setIsTogglingWatch(true)
     try {
+      const executeWatchMutation = async (tokenToUse: string) => {
+        if (holding.watch.isWatched) {
+          await removeWatch(apiBaseUrl, {
+            walletPubkey: account.address,
+            mint: holding.mint,
+            sessionToken: tokenToUse,
+          })
+          setToast({ message: `Stopped alerts for ${holding.symbol}`, tone: 'info' })
+        } else {
+          const res = await registerWatch(apiBaseUrl, {
+            walletPubkey: account.address,
+            mint: holding.mint,
+            sessionToken: tokenToUse,
+            pushToken,
+          })
+          triggerSuccessHaptic()
+          setToast({
+            message: res?.watch?.pushTokenRegistered === false
+              ? `Watching ${holding.symbol} — enable notifications in Settings to receive alerts`
+              : `Watching ${holding.symbol} (-20% pool drop)`,
+            tone: res?.watch?.pushTokenRegistered === false ? 'warning' : 'info',
+          })
+        }
+      }
+
       let activeToken = sessionToken
       if (!isSessionVerified || !activeToken) {
         const s = await signSession()
         activeToken = s.sessionToken
       }
 
-      if (holding.watch.isWatched) {
-        await removeWatch(apiBaseUrl, {
-          walletPubkey: account.address,
-          mint: holding.mint,
-          sessionToken: activeToken,
-        })
-        setToast({ message: `Stopped alerts for ${holding.symbol}`, tone: 'info' })
-      } else {
-        await registerWatch(apiBaseUrl, {
-          walletPubkey: account.address,
-          mint: holding.mint,
-          sessionToken: activeToken,
-          pushToken,
-        })
-        triggerSuccessHaptic()
-        setToast({ message: `Watching ${holding.symbol} (-20% pool drop)`, tone: 'info' })
+      try {
+        await executeWatchMutation(activeToken)
+      } catch (err) {
+        // Recover cleanly from an expired or invalidated server session by re-signing once
+        if (err instanceof ApiError && err.status === 401) {
+          await clearSession?.()
+          const refreshed = await signSession()
+          await executeWatchMutation(refreshed.sessionToken)
+        } else {
+          throw err
+        }
       }
 
       await queryClient.invalidateQueries({ queryKey: ['holding'] })
@@ -267,11 +341,13 @@ export default function HoldingDetailScreen() {
   }
 
   const openConfirmModal = () => {
-    if (!holding || !holding.minOutRaw || !holding.quoteExpiresAt || isQuoteExpired) {
+    if (!holding || !account || !hasValidQuote || !holding.minOutRaw || !holding.quoteExpiresAt || quoteExpiresMs === null || isQuoteExpired) {
       return
     }
     setErrorBanner(null)
     setReviewedQuote({
+      walletPubkey: account.address,
+      apiBaseUrl,
       inputMint: holding.mint,
       symbol: holding.symbol,
       outputSymbol: holding.outputSymbol,
@@ -281,6 +357,7 @@ export default function HoldingDetailScreen() {
       minOutRaw: holding.minOutRaw,
       routeLabels: holding.routeLabels,
       quoteExpiresAt: holding.quoteExpiresAt,
+      localExpiresAtMs: quoteExpiresMs,
     })
   }
 
@@ -289,13 +366,19 @@ export default function HoldingDetailScreen() {
    * Enforces the user's reviewed minOutRaw floor both server-side and client-side.
    */
   const handleConfirmExit = async () => {
-    if (!reviewedQuote || !account || isReviewedExpired || isFetching) return
+    if (!reviewedQuote || !account || isFetching) return
+    if (Date.now() >= reviewedQuote.localExpiresAtMs) {
+      setReviewedQuote(null)
+      void refetch()
+      setErrorBanner('Quote expired before signing. Fetching a fresh quote to review.')
+      return
+    }
     setIsExecuting(true)
     setErrorBanner(null)
 
     try {
-      const built = await buildSwapTx(apiBaseUrl, {
-        walletPubkey: account.address,
+      const built = await buildSwapTx(reviewedQuote.apiBaseUrl, {
+        walletPubkey: reviewedQuote.walletPubkey,
         inputMint: reviewedQuote.inputMint,
         outputMint: reviewedQuote.outputSymbol,
         amountRaw: reviewedQuote.spendableRaw,
@@ -303,7 +386,37 @@ export default function HoldingDetailScreen() {
         slippageBps: 150,
       })
 
-      if (BigInt(built.quote.minOutRaw) < BigInt(reviewedQuote.minOutRaw)) {
+      // Abort if user navigated away, switched wallets/origin, or quote expired while building
+      if (
+        !mountedRef.current ||
+        activeWalletRef.current !== reviewedQuote.walletPubkey ||
+        activeApiUrlRef.current !== reviewedQuote.apiBaseUrl
+      ) {
+        return
+      }
+
+      if (Date.now() >= reviewedQuote.localExpiresAtMs) {
+        setReviewedQuote(null)
+        void refetch()
+        setErrorBanner('Reviewed quote expired while preparing the transaction. Refresh and review again.')
+        return
+      }
+
+      if (
+        built.quote.inputMint !== reviewedQuote.inputMint ||
+        built.quote.outputSymbol !== reviewedQuote.outputSymbol ||
+        built.quote.inAmountRaw !== reviewedQuote.spendableRaw
+      ) {
+        setReviewedQuote(null)
+        void refetch()
+        setErrorBanner('Swap parameters changed during build. Quote refreshed — review before confirming.')
+        return
+      }
+
+      if (
+        BigInt(built.quote.minOutRaw) <= 0n ||
+        BigInt(built.quote.minOutRaw) < BigInt(reviewedQuote.minOutRaw)
+      ) {
         setReviewedQuote(null)
         void refetch()
         setErrorBanner(
@@ -324,7 +437,7 @@ export default function HoldingDetailScreen() {
         pathname: '/receipt/[signature]',
         params: {
           signature,
-          walletPubkey: account.address,
+          walletPubkey: reviewedQuote.walletPubkey,
           inputMint: reviewedQuote.inputMint,
           inputSymbol: reviewedQuote.symbol,
           outputMint: reviewedQuote.outputSymbol,
@@ -338,47 +451,57 @@ export default function HoldingDetailScreen() {
       if (err instanceof SeekerConnectError && err.code === 'cancelled') {
         return
       }
-      if (err instanceof ApiError && err.code === 'QUOTE_MOVED_WORSE') {
+      if (err instanceof ApiError && (err.code === 'QUOTE_MOVED_WORSE' || err.code === 'BALANCE_CHANGED')) {
         void refetch()
       }
       setErrorBanner(err instanceof Error ? err.message : 'Swap execution failed')
     } finally {
-      setIsExecuting(false)
+      if (mountedRef.current) {
+        setIsExecuting(false)
+      }
     }
   }
 
+  // Gate exit executability on a valid positive Jupiter route & spendable balance,
+  // NOT on CoinGecko spot price availability (so missing_reference_price never traps funds).
   const canExit =
     !isDemoView &&
     Boolean(account) &&
     Boolean(holding) &&
-    Boolean(holding?.minOutRaw) &&
+    hasValidQuote &&
     BigInt(holding?.spendableRaw || '0') > 0n &&
-    holding?.status === 'executable' &&
+    !holding?.isFrozen &&
+    holding?.status !== 'already_in_output' &&
     !isQuoteExpired &&
     !isFetching
+
+  const isPartialAtaExit = Boolean(
+    holding && BigInt(holding.rawBalance || '0') > BigInt(holding.spendableRaw || '0') && BigInt(holding.spendableRaw || '0') > 0n,
+  )
 
   const gapMeta = holding ? getDetailGapMeta(holding.exitGapPct) : null
   const ttlProgress = quoteSecondsLeft !== null ? Math.min(1, quoteSecondsLeft / QUOTE_TTL_BASELINE_SECONDS) : null
 
   const minSummaryDisplay = holding
-    ? holding.minOutUi !== null && holding.minOutUi !== undefined
-      ? formatTokenAmount(holding.minOutUi, holding.outputSymbol)
-      : holding.minOutRaw
-        ? formatExactRawTokenAmount(
-            holding.minOutRaw,
-            getOutputMintDecimals(holding.outputSymbol),
-            holding.outputSymbol,
-          )
+    ? holding.minOutRaw
+      ? formatExactRawTokenAmount(
+          holding.minOutRaw,
+          getOutputMintDecimals(holding.outputSymbol),
+          holding.outputSymbol,
+        )
+      : holding.minOutUi !== null && holding.minOutUi !== undefined
+        ? formatTokenAmount(holding.minOutUi, holding.outputSymbol)
         : '—'
     : '—'
 
+  const responseOutputPriceUsd = holdingQuery.data?.outputPriceUsd ?? holding?.outputPriceUsd ?? null
   const effectiveOutputPriceUsd = holding
     ? holding.executableOutUi && holding.executableOutUi > 0 && holding.executableValueUsd
       ? holding.executableValueUsd / holding.executableOutUi
-      : holding.outputSymbol === 'USDC'
-        ? 1
-        : Number.isFinite(passedOutputPrice) && passedOutputPrice > 0
-          ? passedOutputPrice
+      : responseOutputPriceUsd && responseOutputPriceUsd > 0
+        ? responseOutputPriceUsd
+        : holding.outputSymbol === 'USDC'
+          ? 1
           : null
     : null
 
@@ -527,7 +650,7 @@ export default function HoldingDetailScreen() {
                 </View>
 
                 {gapMeta ? (
-                  <NeuProgressBar progress={gapMeta.keptPct / 100} color={gapMeta.barColor} height={5} />
+                  <NeuProgressBar progress={gapMeta.barProgress} color={gapMeta.barColor} height={5} />
                 ) : ttlProgress !== null ? (
                   <NeuProgressBar
                     progress={ttlProgress}
@@ -563,17 +686,21 @@ export default function HoldingDetailScreen() {
                   <Text style={Typography.label}>Alert on -20% drop</Text>
                 </View>
 
-                <NeuButton
-                  variant="toggle"
-                  selected={holding.watch.isWatched}
-                  loading={isTogglingWatch}
-                  label={holding.watch.isWatched ? 'Watching' : 'Watch'}
-                  leftSlot={
-                    holding.watch.isWatched ? <NeuIcon name="check" color={Palette.accent} size={14} /> : undefined
-                  }
-                  onPress={() => void handleToggleWatch()}
-                  style={styles.watchToggle}
-                />
+                {isDemoView ? (
+                  <StatusPill label="Preview" tone="neutral" size="md" />
+                ) : (
+                  <NeuButton
+                    variant="toggle"
+                    selected={holding.watch.isWatched}
+                    loading={isTogglingWatch}
+                    label={holding.watch.isWatched ? 'Watching' : 'Watch'}
+                    leftSlot={
+                      holding.watch.isWatched ? <NeuIcon name="check" color={Palette.accent} size={14} /> : undefined
+                    }
+                    onPress={() => void handleToggleWatch()}
+                    style={styles.watchToggle}
+                  />
+                )}
               </View>
 
               {holding.pinnedPool ? (
@@ -722,29 +849,40 @@ export default function HoldingDetailScreen() {
                 <NeuButton
                   variant="primary"
                   label="Connect Wallet"
-                  onPress={() => void connect()}
+                  onPress={() => void handleConnectWallet()}
                   style={styles.fullWidthBtn}
                 />
               ) : null}
             </View>
           ) : !account ? (
-            <NeuButton variant="primary" label="Connect Wallet to Exit" onPress={() => void connect()} />
+            <NeuButton variant="primary" label="Connect Wallet to Exit" onPress={() => void handleConnectWallet()} />
           ) : BigInt(holding.spendableRaw || '0') === 0n ? (
-            <Text style={[Typography.body, styles.centerText]}>No spendable {holding.symbol} in this wallet.</Text>
+            <Text style={[Typography.body, styles.centerText]}>
+              {holding.statusReason || `No spendable ${holding.symbol} in this wallet.`}
+            </Text>
           ) : (
-            <NeuButton
-              variant="primary"
-              disabled={!canExit}
-              label={
-                canExit
-                  ? `Exit 100% ${holding.symbol} → ${holding.outputSymbol}`
-                  : isQuoteExpired
-                    ? 'Quote Expired — Tap Refresh'
-                    : holding.statusReason || 'Quote Unavailable'
-              }
-              onPress={openConfirmModal}
-              testID="open-exit-confirm"
-            />
+            <View style={{ gap: 6 }}>
+              {isPartialAtaExit ? (
+                <Text style={[Typography.caption, styles.centerText]}>
+                  Only your primary token account ({formatTokenAmount(holding.spendableUi, holding.symbol)}) is routable in this swap.
+                </Text>
+              ) : null}
+              <NeuButton
+                variant="primary"
+                disabled={!canExit}
+                label={
+                  canExit
+                    ? isPartialAtaExit
+                      ? `Exit ${formatTokenAmount(holding.spendableUi, holding.symbol)} → ${holding.outputSymbol}`
+                      : `Exit 100% ${holding.symbol} → ${holding.outputSymbol}`
+                    : isQuoteExpired
+                      ? 'Quote Expired — Tap Refresh'
+                      : holding.statusReason || 'Quote Unavailable'
+                }
+                onPress={openConfirmModal}
+                testID="open-exit-confirm"
+              />
+            </View>
           )}
         </View>
       ) : null}
@@ -799,7 +937,7 @@ export default function HoldingDetailScreen() {
                 <View style={styles.hairlineDivider} />
                 <View style={styles.modalDetailRow}>
                   <Text style={Typography.body}>Fees</Text>
-                  <Text style={[Typography.bodyStrong, TabularNums]}>0% app · ≤ 0.001 SOL</Text>
+                  <Text style={[Typography.bodyStrong, TabularNums]}>0% app · base + ≤ 0.001 SOL</Text>
                 </View>
               </NeuSurface>
             ) : null}

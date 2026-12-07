@@ -55,9 +55,15 @@ export function OnboardingFlow({ onEnableNotifications, onComplete }: Onboarding
     setIsEnabling(true)
     try {
       await onEnableNotifications()
+    } catch {
+      // Never trap onboarding behind a native notification setup error
     } finally {
       setIsEnabling(false)
-      await onComplete()
+      try {
+        await onComplete()
+      } catch {
+        // Non-fatal
+      }
     }
   }
 

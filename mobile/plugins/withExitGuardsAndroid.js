@@ -103,12 +103,12 @@ function withExitGuardsReleaseSigning(config) {
     if (!contents.includes('exitguardsRelease')) {
       const signingBlock = `
         exitguardsRelease {
-            def keystorePath = findProperty("EXITGUARDS_KEYSTORE_PATH") ?: System.getenv("EXITGUARDS_KEYSTORE_PATH")
+            def keystorePath = (findProperty("EXITGUARDS_KEYSTORE_PATH") ?: System.getenv("EXITGUARDS_KEYSTORE_PATH") ?: "").toString().trim()
             if (keystorePath) {
                 storeFile file(keystorePath)
-                storePassword findProperty("EXITGUARDS_KEYSTORE_PASSWORD") ?: System.getenv("EXITGUARDS_KEYSTORE_PASSWORD")
-                keyAlias findProperty("EXITGUARDS_KEY_ALIAS") ?: System.getenv("EXITGUARDS_KEY_ALIAS") ?: "exitguards"
-                keyPassword findProperty("EXITGUARDS_KEY_PASSWORD") ?: System.getenv("EXITGUARDS_KEY_PASSWORD")
+                storePassword (findProperty("EXITGUARDS_KEYSTORE_PASSWORD") ?: System.getenv("EXITGUARDS_KEYSTORE_PASSWORD") ?: "").toString()
+                keyAlias (findProperty("EXITGUARDS_KEY_ALIAS") ?: System.getenv("EXITGUARDS_KEY_ALIAS") ?: "exitguards").toString().trim()
+                keyPassword (findProperty("EXITGUARDS_KEY_PASSWORD") ?: System.getenv("EXITGUARDS_KEY_PASSWORD") ?: "").toString()
             }
         }`;
 
@@ -120,17 +120,26 @@ function withExitGuardsReleaseSigning(config) {
 
     contents = contents.replace(
       /(release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/,
-      `$1signingConfig ((findProperty("EXITGUARDS_KEYSTORE_PATH") ?: System.getenv("EXITGUARDS_KEYSTORE_PATH")) ? signingConfigs.exitguardsRelease : signingConfigs.debug)`
+      `$1signingConfig (((findProperty("EXITGUARDS_KEYSTORE_PATH") ?: System.getenv("EXITGUARDS_KEYSTORE_PATH") ?: "").toString().trim()) ? signingConfigs.exitguardsRelease : signingConfigs.debug)`
     );
 
     if (!contents.includes('EXITGUARDS_ALLOW_DEBUG_SIGNING')) {
       const guardBlock = `
 gradle.taskGraph.whenReady { taskGraph ->
     def buildingRelease = taskGraph.allTasks.any { it.name.toLowerCase().contains("release") }
-    def hasReleaseKeystore = (findProperty("EXITGUARDS_KEYSTORE_PATH") ?: System.getenv("EXITGUARDS_KEYSTORE_PATH")) != null
+    def keystorePath = (findProperty("EXITGUARDS_KEYSTORE_PATH") ?: System.getenv("EXITGUARDS_KEYSTORE_PATH") ?: "").toString().trim()
+    def keystoreFile = keystorePath ? file(keystorePath) : null
+    def hasReleaseKeystore = keystoreFile != null && keystoreFile.exists() && keystoreFile.isFile()
+    def storePwd = (findProperty("EXITGUARDS_KEYSTORE_PASSWORD") ?: System.getenv("EXITGUARDS_KEYSTORE_PASSWORD") ?: "").toString()
+    def keyPwd = (findProperty("EXITGUARDS_KEY_PASSWORD") ?: System.getenv("EXITGUARDS_KEY_PASSWORD") ?: "").toString()
     def allowDebugFallback = (findProperty("EXITGUARDS_ALLOW_DEBUG_SIGNING") ?: System.getenv("EXITGUARDS_ALLOW_DEBUG_SIGNING")) == "true"
-    if (buildingRelease && !hasReleaseKeystore && !allowDebugFallback) {
-        throw new GradleException("EXITGUARDS_KEYSTORE_PATH must be set for release builds (or pass EXITGUARDS_ALLOW_DEBUG_SIGNING=true for local emulator testing only).")
+    if (buildingRelease && !allowDebugFallback) {
+        if (!hasReleaseKeystore) {
+            throw new GradleException("EXITGUARDS_KEYSTORE_PATH must point to an existing release keystore file (or pass EXITGUARDS_ALLOW_DEBUG_SIGNING=true for local emulator testing only).")
+        }
+        if (!storePwd || !keyPwd) {
+            throw new GradleException("EXITGUARDS_KEYSTORE_PASSWORD and EXITGUARDS_KEY_PASSWORD must be non-empty for signed release builds.")
+        }
     }
 }
 `;

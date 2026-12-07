@@ -24,6 +24,7 @@ vi.mock('@solana-mobile/seeker-connect-react-native', () => ({
 const walletMock = vi.hoisted(() => ({
   current: {
     account: undefined as { address: string; label: string } | undefined,
+    isRestoring: false,
     connect: vi.fn(),
     disconnect: vi.fn(),
   },
@@ -169,7 +170,7 @@ describe('HomeScreen', () => {
     expect(await screen.findByText('Blep')).toBeTruthy()
     expect(screen.getByText('2,855.55 USDC')).toBeTruthy()
     expect(screen.getAllByText('2,418.75 USDC').length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByText('2,382.47 USDC')).toBeTruthy()
+    expect(screen.getByText('2,382.46875 USDC')).toBeTruthy()
     expect(screen.getByText('-15.3% loss')).toBeTruthy()
     expect(screen.getByText(/Data by/)).toBeTruthy()
 
@@ -194,5 +195,39 @@ describe('HomeScreen', () => {
 
     await fireEvent.press(signBtn)
     expect(exitGuardsMock.current.signSession).toHaveBeenCalledOnce()
+  })
+
+  it('waits on blank canvas while wallet authorization is restoring so intro screen does not flash', async () => {
+    walletMock.current.isRestoring = true
+    exitGuardsMock.current.demoMode = false
+
+    const screen = await renderWithProviders(<HomeScreen />)
+    expect(screen.queryByTestId('intro-screen')).toBeNull()
+    walletMock.current.isRestoring = false
+  })
+
+  it('never displays a fictitious -100% loss when output USD price is unavailable', async () => {
+    const api = await import('@/lib/api')
+    vi.mocked(api.fetchDemoScan).mockResolvedValueOnce({
+      ...DEMO_SCAN_RESPONSE,
+      outputSymbol: 'SKR',
+      outputPriceUsd: null,
+      holdings: [
+        {
+          ...DEMO_SCAN_RESPONSE.holdings[0],
+          tokenProgram: 'spl' as const,
+          status: 'executable' as const,
+          outputSymbol: 'SKR' as const,
+          executableOutUi: 250,
+          executableValueUsd: null,
+          exitGapPct: null,
+        },
+      ],
+    })
+
+    const screen = await renderWithProviders(<HomeScreen />)
+    expect((await screen.findAllByText('250 SKR')).length).toBeGreaterThanOrEqual(1)
+    expect(screen.queryByText(/-100\.0% vs paper/)).toBeNull()
+    expect(screen.getByText(/Spot price unavailable for comparison/)).toBeTruthy()
   })
 })

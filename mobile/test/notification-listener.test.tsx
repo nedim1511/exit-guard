@@ -14,15 +14,26 @@ vi.mock('expo-router', () => ({
 
 const notifMocks = vi.hoisted(() => ({
   getLastNotificationResponseAsync: vi.fn(),
+  clearLastNotificationResponseAsync: vi.fn().mockResolvedValue(undefined),
   addNotificationResponseReceivedListener: vi.fn(() => ({ remove: vi.fn() })),
   setNotificationHandler: vi.fn(),
 }));
 
 vi.mock('expo-notifications', () => ({
   getLastNotificationResponseAsync: notifMocks.getLastNotificationResponseAsync,
+  clearLastNotificationResponseAsync: notifMocks.clearLastNotificationResponseAsync,
   addNotificationResponseReceivedListener:
     notifMocks.addNotificationResponseReceivedListener,
   setNotificationHandler: notifMocks.setNotificationHandler,
+}));
+
+const exitGuardsState = vi.hoisted(() => ({
+  isHydrating: false,
+  onboardingCompleted: true,
+}));
+
+vi.mock('@/components/exitguards-provider', () => ({
+  useExitGuards: () => exitGuardsState,
 }));
 
 vi.mock('expo-status-bar', () => ({ StatusBar: () => null }));
@@ -39,6 +50,8 @@ const DEMO_WALLET = '95ddWCEqs7bX1vAPFXgAxNKmYkCvpQFiurCk4KWg2AST';
 describe('NotificationDeepLinkListener', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    exitGuardsState.isHydrating = false;
+    exitGuardsState.onboardingCompleted = true;
   });
 
   it('routes cold-start notification taps to holding detail with demo wallet context', async () => {
@@ -119,6 +132,37 @@ describe('NotificationDeepLinkListener', () => {
         params: {
           mint: VALID_MINT,
         },
+      });
+    });
+    expect(notifMocks.clearLastNotificationResponseAsync).toHaveBeenCalledOnce();
+  });
+
+  it('defers notification deep-link routing until onboarding has completed', async () => {
+    exitGuardsState.onboardingCompleted = false;
+    vi.spyOn(Linking, 'getInitialURL').mockResolvedValueOnce(null);
+    notifMocks.getLastNotificationResponseAsync.mockResolvedValueOnce({
+      notification: {
+        request: {
+          identifier: 'notif-pre-onboard-1',
+          content: {
+            data: { mint: VALID_MINT },
+          },
+        },
+      },
+    });
+
+    const view = await render(<NotificationDeepLinkListener />);
+    await waitFor(() => {
+      expect(notifMocks.getLastNotificationResponseAsync).toHaveBeenCalledOnce();
+    });
+    expect(routerPush).not.toHaveBeenCalled();
+
+    exitGuardsState.onboardingCompleted = true;
+    await view.rerender(<NotificationDeepLinkListener />);
+    await waitFor(() => {
+      expect(routerPush).toHaveBeenCalledWith({
+        pathname: '/holding/[mint]',
+        params: { mint: VALID_MINT },
       });
     });
   });

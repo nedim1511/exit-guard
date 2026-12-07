@@ -124,7 +124,7 @@ function HoldingsSkeleton() {
 
 export default function HomeScreen() {
   const router = useRouter()
-  const { account, connect, disconnect } = useSeekerWallet()
+  const { account, isRestoring, connect, disconnect } = useSeekerWallet()
   const {
     apiBaseUrl,
     setApiBaseUrl,
@@ -135,6 +135,7 @@ export default function HomeScreen() {
     isHydrating,
     onboardingCompleted,
     completeOnboarding,
+    sessionToken,
     isSessionVerified,
     isSigningSession,
     signSession,
@@ -151,6 +152,7 @@ export default function HomeScreen() {
 
   const needsWalletVerify = Boolean(account && !isSessionVerified && !demoMode)
   const isPortfolioView = Boolean((account && isSessionVerified) || demoMode)
+  const activeWalletScope = demoMode ? 'demo' : (account?.address ?? 'none')
 
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 5000)
@@ -158,14 +160,19 @@ export default function HomeScreen() {
   }, [])
 
   const scanQuery = useQuery({
-    queryKey: ['scan', apiBaseUrl, demoMode ? 'demo' : (account?.address ?? 'none'), outputMint],
-    enabled: onboardingCompleted && isPortfolioView,
-    placeholderData: (prev) => prev,
+    queryKey: ['scan', apiBaseUrl, activeWalletScope, outputMint],
+    enabled: !isHydrating && !isRestoring && onboardingCompleted && isPortfolioView,
+    // Keep placeholder data ONLY across output-currency switches for the exact same wallet & origin
+    placeholderData: (prev, prevQuery) => {
+      if (!prev || !prevQuery) return undefined
+      const key = prevQuery.queryKey
+      return key[1] === apiBaseUrl && key[2] === activeWalletScope ? prev : undefined
+    },
     queryFn: async () => {
       if (demoMode || !account) {
         return fetchDemoScan(apiBaseUrl, outputMint)
       }
-      return fetchWalletScan(apiBaseUrl, account.address, outputMint)
+      return fetchWalletScan(apiBaseUrl, account.address, outputMint, sessionToken)
     },
     retry: 1,
   })
@@ -188,9 +195,20 @@ export default function HomeScreen() {
 
   const handleDisconnect = async () => {
     setShowWalletMenu(false)
-    await clearSession()
-    await disconnect()
-    setDemoMode(false)
+    try {
+      await clearSession()
+    } catch {
+      // Best-effort session cleanup
+    }
+    try {
+      await disconnect()
+    } catch (err) {
+      if (!(err instanceof SeekerConnectError && err.code === 'cancelled')) {
+        showToast(err instanceof Error ? err.message : 'Wallet disconnect failed', 'error')
+      }
+    } finally {
+      setDemoMode(false)
+    }
   }
 
   const handleSignSession = async () => {
@@ -222,7 +240,7 @@ export default function HomeScreen() {
         wallet: targetWallet,
         delaySeconds: 5,
       })
-      showToast('Alert firing in 5s — minimize or lock screen to see it')
+      showToast('Alert scheduled (~5s) — minimize or lock screen to preview')
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not schedule alert', 'error')
     }
@@ -234,27 +252,61 @@ export default function HomeScreen() {
   const outputPriceUsd = scanQuery.data?.outputPriceUsd ?? (activeOutputSymbol === 'USDC' ? 1 : null)
 
   const summary = useMemo(() => {
-    let realUsd = 0
     let realOutUi = 0
-    let paperUsd = 0
+    let comparableRealUsd = 0
+    let comparablePaperUsd = 0
+    let comparableCount = 0
+    let quotedCount = 0
+    let unquotedCount = 0
     let hasExecutable = false
+
     for (const h of holdings) {
-      if (h.referenceValueUsd !== null && Number.isFinite(h.referenceValueUsd)) {
-        paperUsd += h.referenceValueUsd
-      }
-      if (h.executableOutUi !== null && Number.isFinite(h.executableOutUi)) {
-        realOutUi += h.executableOutUi
+      const hasOut = h.executableOutUi !== null && Number.isFinite(h.executableOutUi)
+      if (hasOut) {
+        realOutUi += h.executableOutUi!
         hasExecutable = true
+        quotedCount += 1
+      } else {
+        unquotedCount += 1
       }
-      if (h.executableValueUsd !== null && Number.isFinite(h.executableValueUsd)) {
-        realUsd += h.executableValueUsd
+
+      // Only compute comparative USD gap / kept % over holdings that have BOTH
+      // a valid paper valuation AND a valid executable USD valuation.
+      if (
+        h.referenceValueUsd !== null &&
+        Number.isFinite(h.referenceValueUsd) &&
+        h.executableValueUsd !== null &&
+        Number.isFinite(h.executableValueUsd)
+      ) {
+        comparablePaperUsd += h.referenceValueUsd
+        comparableRealUsd += h.executableValueUsd
+        comparableCount += 1
       }
     }
-    const deltaUsd = realUsd - paperUsd
-    const deltaOutUi = outputPriceUsd && outputPriceUsd > 0 ? deltaUsd / outputPriceUsd : null
-    const gapPct = paperUsd > 0 ? ((paperUsd - realUsd) / paperUsd) * 100 : null
-    const keptPct = gapPct !== null ? Math.max(0, Math.min(100, 100 - gapPct)) : null
-    return { realUsd, realOutUi, paperUsd, deltaUsd, deltaOutUi, gapPct, keptPct, hasExecutable }
+
+    const hasComparable = comparableCount > 0 && comparablePaperUsd > 0
+    const deltaUsd = hasComparable ? comparableRealUsd - comparablePaperUsd : null
+    const deltaOutUi =
+      deltaUsd !== null && outputPriceUsd && outputPriceUsd > 0 ? deltaUsd / outputPriceUsd : null
+    const gapPct = hasComparable
+      ? ((comparablePaperUsd - comparableRealUsd) / comparablePaperUsd) * 100
+      : null
+    const keptPct = gapPct !== null ? Math.max(0, 100 - gapPct) : null
+
+    return {
+      realUsd: comparableRealUsd,
+      realOutUi,
+      paperUsd: comparablePaperUsd,
+      deltaUsd,
+      deltaOutUi,
+      gapPct,
+      keptPct,
+      hasExecutable,
+      hasComparable,
+      comparableCount,
+      quotedCount,
+      unquotedCount,
+    }
   }, [holdings, outputPriceUsd])
 
   const glowTone: GlowTone =
@@ -320,8 +372,8 @@ export default function HomeScreen() {
     </Modal>
   )
 
-  // 1. Calm dark canvas while hydrating storage
-  if (isHydrating) {
+  // 1. Calm dark canvas while hydrating storage or restoring cached wallet authorization
+  if (isHydrating || isRestoring) {
     return <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']} />
   }
 
@@ -533,7 +585,7 @@ export default function HomeScreen() {
                   : `0 ${activeOutputSymbol}`}
               </Text>
 
-              {summary.hasExecutable && summary.gapPct !== null ? (
+              {summary.hasExecutable && summary.hasComparable && summary.gapPct !== null && summary.deltaUsd !== null ? (
                 <Text style={[Typography.bodyStrong, TabularNums, { color: summaryAccentColor }]}>
                   {summary.deltaUsd <= -0.01
                     ? `${formatUsd(summary.realUsd)} · -${summary.gapPct.toFixed(1)}% vs paper`
@@ -543,9 +595,23 @@ export default function HomeScreen() {
                 </Text>
               ) : (
                 <Text style={Typography.label}>
-                  {account ? formatShortAddress(account.address, 6) : 'Read-only preview'}
+                  {summary.hasExecutable && !summary.hasComparable
+                    ? 'Spot price unavailable for comparison'
+                    : account
+                      ? formatShortAddress(account.address, 6)
+                      : 'Read-only preview'}
                 </Text>
               )}
+
+              {holdings.length > 0 &&
+              (summary.unquotedCount > 0 ||
+                (scanQuery.data && scanQuery.data.totalSplHoldings > scanQuery.data.returnedCount)) ? (
+                <Text style={Typography.caption}>
+                  {summary.unquotedCount > 0
+                    ? `${summary.quotedCount} of ${holdings.length} tokens quoted`
+                    : `Showing top ${scanQuery.data?.returnedCount} of ${scanQuery.data?.totalSplHoldings} tokens`}
+                </Text>
+              ) : null}
             </View>
 
             {/* Only show Connect Wallet CTA when in Demo mode & disconnected */}
@@ -559,7 +625,7 @@ export default function HomeScreen() {
             ) : null}
 
             {/* Two-Tile Key Metrics Row (in Selected Currency) */}
-            {holdings.length > 0 && summary.hasExecutable ? (
+            {holdings.length > 0 && summary.hasExecutable && summary.hasComparable ? (
               <View style={styles.statGrid}>
                 <NeuSurface depth="raised" radius={Radii.lg} style={styles.statTile}>
                   <Text style={[Typography.title, TabularNums, { color: summaryAccentColor }]}>
@@ -584,9 +650,15 @@ export default function HomeScreen() {
 
             {holdings.length === 0 ? (
               <NeuSurface depth="raised" style={styles.emptyCard}>
-                <Text style={Typography.title}>No tokens found</Text>
+                <Text style={Typography.title}>
+                  {scanQuery.data?.alreadyInOutputCount
+                    ? `Already in ${activeOutputSymbol}`
+                    : 'No tokens found'}
+                </Text>
                 <Text style={Typography.body}>
-                  This wallet holds no SPL tokens. Preview the demo wallet to see real exit quotes.
+                  {scanQuery.data?.alreadyInOutputCount
+                    ? `This wallet's SPL tokens are already held in ${activeOutputSymbol}. Switch the output currency above to quote them.`
+                    : 'This wallet holds no SPL tokens. Preview the demo wallet to see real exit quotes.'}
                 </Text>
                 <NeuButton
                   variant="primary"
@@ -599,18 +671,16 @@ export default function HomeScreen() {
               <NeuSurface depth="raised" radius={Radii.lg} style={styles.holdingsSheet}>
                 {holdings.map((item: ScannedHolding, index: number) => {
                   const isExpired =
-                    item.status === 'executable' &&
-                    Boolean(item.quoteExpiresAt) &&
+                    Boolean(item.minOutRaw && BigInt(item.minOutRaw) > 0n && item.quoteExpiresAt) &&
                     nowMs >= new Date(item.quoteExpiresAt!).getTime()
                   const effectiveStatus: HoldingQuoteStatus = isExpired ? 'quote_expired' : item.status
                   const meta = getGapMeta(effectiveStatus, item.exitGapPct)
                   const outDecimals = getOutputMintDecimals(item.outputSymbol)
-                  const minDisplay =
-                    item.minOutUi !== null && item.minOutUi !== undefined
+                  const minDisplay = item.minOutRaw
+                    ? formatExactRawTokenAmount(item.minOutRaw, outDecimals, item.outputSymbol)
+                    : item.minOutUi !== null && item.minOutUi !== undefined
                       ? formatTokenAmount(item.minOutUi, item.outputSymbol)
-                      : item.minOutRaw
-                        ? formatExactRawTokenAmount(item.minOutRaw, outDecimals, item.outputSymbol)
-                        : '—'
+                      : '—'
 
                   const itemOutputPrice =
                     item.executableOutUi && item.executableOutUi > 0 && item.executableValueUsd
@@ -638,7 +708,6 @@ export default function HomeScreen() {
                             mint: item.mint,
                             isDemo: scanQuery.data?.isDemo ? '1' : '0',
                             wallet: scanQuery.data?.walletPubkey ?? '',
-                            ...(itemOutputPrice ? { outputPriceUsd: String(itemOutputPrice) } : {}),
                           },
                         })
                       }}
@@ -722,12 +791,12 @@ export default function HomeScreen() {
               <NeuSurface depth="inset" radius={Radii.lg} style={styles.toolsCard}>
                 <NeuButton
                   variant="secondary"
-                  label="Test Alert (5s)"
+                  label="Test Alert"
                   onPress={() => void handleTestAlert()}
                   testID="send-local-alert-button"
                 />
                 <Text style={[Typography.caption, styles.centerText]}>
-                  Fires a real notification in 5 seconds — minimize or lock your phone to preview.
+                  Schedules a local notification in ~5s (Android may defer delivery while idle).
                 </Text>
 
                 {ALLOW_URL_SWITCH ? (

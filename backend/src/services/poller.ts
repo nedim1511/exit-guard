@@ -148,30 +148,37 @@ export class ReservePollerService {
               watch.alert_active === 1 &&
               dropPct < Math.max(0, watch.threshold_pct - REARM_HYSTERESIS_PCT)
             ) {
-              this.store.rearmWatchAlert(watch.id);
+              this.store.rearmWatchAlert(watch.id, poolAddress, watch.baseline_at);
             }
             continue;
           }
 
-          // Already delivered for this drawdown episode
+          // Already delivered to all active devices for this drawdown episode
           if (watch.alert_active === 1) {
             continue;
           }
 
-          // Bounded backoff if a previous push delivery attempt failed
-          if (watch.last_attempt_at) {
-            const sinceAttempt =
-              now.getTime() - new Date(watch.last_attempt_at).getTime();
-            if (sinceAttempt < FAILED_DELIVERY_RETRY_BACKOFF_MS) {
+          const episodeDeliveries = this.store.getWatchEpisodeDeliveries(
+            watch.id,
+            poolAddress,
+            watch.baseline_at
+          );
+          const deliveryByToken = new Map(
+            episodeDeliveries.map((d) => [d.push_token, d])
+          );
+
+          // Enforce configured alert cooldown between distinct drawdown episodes
+          if (
+            episodeDeliveries.length === 0 &&
+            watch.last_alerted_at &&
+            this.config.alertCooldownMs > 0
+          ) {
+            const sinceLastAlert =
+              now.getTime() - new Date(watch.last_alerted_at).getTime();
+            if (sinceLastAlert < this.config.alertCooldownMs) {
               continue;
             }
           }
-
-          const roundedDrop = Math.round(dropPct * 10) / 10;
-          const poolLabel = info.name || poolRow.pool_name || watch.mint.slice(0, 6);
-          const baselineLabel = baselineAt
-            ? new Date(baselineAt).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
-            : 'baseline';
 
           const sessionTokens = this.store.getActivePushTokensForWallet(
             watch.wallet_pubkey,
@@ -184,42 +191,107 @@ export class ReservePollerService {
                 ? [watch.push_token]
                 : [];
 
-          let pushResult: {
-            sent: boolean;
-            provider: 'fcm' | 'expo' | 'unconfigured';
-            reason?: string;
-          } = {
-            sent: false,
-            provider: 'unconfigured',
-            reason: 'No push token registered',
-          };
+          // Skip silently when no device push token is registered so alert_events doesn't spam
+          if (targetTokens.length === 0) {
+            continue;
+          }
 
-          if (targetTokens.length > 0) {
-            const results = await Promise.all(
-              targetTokens.map((token) =>
-                this.push.sendAlert({
-                  pushToken: token,
-                  title: `ExitGuards Alert: ${poolLabel}`,
-                  body: `This pool's USD reserve fell ${roundedDrop}% since ${baselineLabel}.`,
-                  data: {
-                    mint: watch.mint,
-                    poolAddress,
-                    dropPct: String(roundedDrop),
-                    url: `exitguards://holding/${watch.mint}`,
-                  },
-                })
-              )
+          const undeliveredTokens = targetTokens.filter(
+            (token) => deliveryByToken.get(token)?.status !== 'delivered'
+          );
+
+          if (undeliveredTokens.length === 0) {
+            this.store.markWatchAlertDelivered(
+              watch.id,
+              nowIso,
+              poolAddress,
+              watch.baseline_at
             );
-            const firstSuccess = results.find((r) => r.sent);
-            pushResult = firstSuccess ?? results[0];
+            continue;
           }
 
-          if (pushResult.sent) {
-            this.store.markWatchAlertDelivered(watch.id, nowIso);
-            alertsTriggered += 1;
-          } else {
-            this.store.markWatchAlertAttemptFailed(watch.id, nowIso);
+          // Respect failed-delivery retry backoff per undelivered recipient
+          const dueTokens = undeliveredTokens.filter((token) => {
+            const prior = deliveryByToken.get(token);
+            const lastAttemptIso = prior?.last_attempt_at ?? watch.last_attempt_at;
+            if (!lastAttemptIso) return true;
+            // Allow test/manual reset via watch.last_attempt_at === null to unblock retries
+            if (watch.last_attempt_at === null) return true;
+            const sinceAttempt = now.getTime() - new Date(lastAttemptIso).getTime();
+            return sinceAttempt >= FAILED_DELIVERY_RETRY_BACKOFF_MS;
+          });
+
+          if (dueTokens.length === 0) {
+            continue;
           }
+
+          const roundedDrop = Math.round(dropPct * 10) / 10;
+          const poolLabel = info.name || poolRow.pool_name || watch.mint.slice(0, 6);
+          const baselineLabel = baselineAt
+            ? new Date(baselineAt).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+            : 'baseline';
+
+          const sendResults = await Promise.all(
+            dueTokens.map(async (token) => {
+              const res = await this.push.sendAlert({
+                pushToken: token,
+                title: `ExitGuards Alert: ${poolLabel}`,
+                body: `This pool's USD reserve fell ${roundedDrop}% since ${baselineLabel}.`,
+                data: {
+                  mint: watch.mint,
+                  wallet: watch.wallet_pubkey,
+                  poolAddress,
+                  dropPct: String(roundedDrop),
+                  url: `exitguards://holding/${watch.mint}?wallet=${watch.wallet_pubkey}`,
+                },
+              });
+              return { token, res };
+            })
+          );
+
+          let anySent = false;
+          for (const { token, res } of sendResults) {
+            this.store.upsertWatchEpisodeDelivery({
+              watchId: watch.id,
+              poolAddress,
+              baselineAt: watch.baseline_at,
+              pushToken: token,
+              status: res.sent ? 'delivered' : 'failed',
+              lastAttemptAt: nowIso,
+            });
+            if (res.sent) {
+              anySent = true;
+            }
+          }
+
+          const allSucceededThisBatch =
+            dueTokens.length === undeliveredTokens.length &&
+            sendResults.every((entry) => entry.res.sent);
+
+          if (allSucceededThisBatch) {
+            // Conditional on (poolAddress, watch.baseline_at) so an in-flight delivery for
+            // an old pool can NEVER mark a newly repinned pool as already alerted.
+            this.store.markWatchAlertDelivered(
+              watch.id,
+              nowIso,
+              poolAddress,
+              watch.baseline_at
+            );
+          } else {
+            this.store.markWatchAlertAttemptFailed(
+              watch.id,
+              nowIso,
+              poolAddress,
+              watch.baseline_at
+            );
+          }
+
+          if (anySent) {
+            alertsTriggered += 1;
+          }
+
+          const firstSuccess = sendResults.find((r) => r.res.sent)?.res;
+          const summaryResult = firstSuccess ?? sendResults[0].res;
 
           this.store.recordAlertEvent({
             walletPubkey: watch.wallet_pubkey,
@@ -228,9 +300,9 @@ export class ReservePollerService {
             dropPct: roundedDrop,
             baselineReserveUsd: baseline,
             currentReserveUsd: info.reserveInUsd,
-            pushStatus: pushResult.sent
-              ? `sent:${pushResult.provider}`
-              : `failed:${pushResult.reason ?? 'unknown'}`,
+            pushStatus: summaryResult.sent
+              ? `sent:${summaryResult.provider}`
+              : `failed:${summaryResult.reason ?? 'unknown'}`,
             createdAt: nowIso,
           });
         }

@@ -68,6 +68,15 @@ export interface SwapIntentRow {
   created_at: string;
 }
 
+export interface WatchAlertDeliveryRow {
+  watch_id: number;
+  pool_address: string;
+  baseline_at: string;
+  push_token: string;
+  status: 'delivered' | 'failed';
+  last_attempt_at: string;
+}
+
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 function ensureColumn(
@@ -183,6 +192,16 @@ export function createDatabase(dbPath: string): Database.Database {
       min_out_raw TEXT NOT NULL,
       last_valid_block_height INTEGER,
       created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS watch_alert_deliveries (
+      watch_id INTEGER NOT NULL,
+      pool_address TEXT NOT NULL,
+      baseline_at TEXT NOT NULL,
+      push_token TEXT NOT NULL,
+      status TEXT NOT NULL,
+      last_attempt_at TEXT NOT NULL,
+      PRIMARY KEY (watch_id, pool_address, baseline_at, push_token)
     );
   `);
 
@@ -303,6 +322,12 @@ export class ExitGuardsStore {
       if (resetBaseline) {
         this.db
           .prepare(
+            `DELETE FROM watch_alert_deliveries
+             WHERE watch_id IN (SELECT id FROM device_watches WHERE mint = ?)`
+          )
+          .run(params.mint);
+        this.db
+          .prepare(
             `UPDATE device_watches
              SET pool_address = ?,
                  baseline_reserve_usd = ?,
@@ -403,6 +428,13 @@ export class ExitGuardsStore {
     return row.count;
   }
 
+  hasWatchesForMint(mint: string): boolean {
+    const row = this.db
+      .prepare('SELECT 1 AS found FROM device_watches WHERE mint = ? LIMIT 1')
+      .get(mint) as { found: number } | undefined;
+    return Boolean(row);
+  }
+
   upsertDeviceWatch(params: {
     walletPubkey: string;
     pushToken: string | null;
@@ -452,10 +484,21 @@ export class ExitGuardsStore {
   }
 
   deleteDeviceWatch(walletPubkey: string, mint: string): number {
-    const info = this.db
-      .prepare('DELETE FROM device_watches WHERE wallet_pubkey = ? AND mint = ?')
-      .run(walletPubkey, mint);
-    return info.changes;
+    const tx = this.db.transaction(() => {
+      this.db
+        .prepare(
+          `DELETE FROM watch_alert_deliveries
+           WHERE watch_id IN (
+             SELECT id FROM device_watches WHERE wallet_pubkey = ? AND mint = ?
+           )`
+        )
+        .run(walletPubkey, mint);
+      const info = this.db
+        .prepare('DELETE FROM device_watches WHERE wallet_pubkey = ? AND mint = ?')
+        .run(walletPubkey, mint);
+      return info.changes;
+    });
+    return tx();
   }
 
   getWatchesForWallet(walletPubkey: string): DeviceWatchRow[] {
@@ -472,24 +515,118 @@ export class ExitGuardsStore {
       .all(poolAddress) as DeviceWatchRow[];
   }
 
-  markWatchAlertDelivered(watchId: number, alertedAt: string): void {
-    this.db
+  markWatchAlertDelivered(
+    watchId: number,
+    alertedAt: string,
+    expectedPoolAddress?: string,
+    expectedBaselineAt?: string
+  ): boolean {
+    if (expectedPoolAddress !== undefined && expectedBaselineAt !== undefined) {
+      const info = this.db
+        .prepare(
+          `UPDATE device_watches
+           SET alert_active = 1, last_alerted_at = ?, last_attempt_at = ?
+           WHERE id = ? AND pool_address = ? AND baseline_at = ?`
+        )
+        .run(alertedAt, alertedAt, watchId, expectedPoolAddress, expectedBaselineAt);
+      return info.changes > 0;
+    }
+    const info = this.db
       .prepare(
         'UPDATE device_watches SET alert_active = 1, last_alerted_at = ?, last_attempt_at = ? WHERE id = ?'
       )
       .run(alertedAt, alertedAt, watchId);
+    return info.changes > 0;
   }
 
-  markWatchAlertAttemptFailed(watchId: number, attemptedAt: string): void {
-    this.db
+  markWatchAlertAttemptFailed(
+    watchId: number,
+    attemptedAt: string,
+    expectedPoolAddress?: string,
+    expectedBaselineAt?: string
+  ): boolean {
+    if (expectedPoolAddress !== undefined && expectedBaselineAt !== undefined) {
+      const info = this.db
+        .prepare(
+          `UPDATE device_watches
+           SET last_attempt_at = ?
+           WHERE id = ? AND pool_address = ? AND baseline_at = ?`
+        )
+        .run(attemptedAt, watchId, expectedPoolAddress, expectedBaselineAt);
+      return info.changes > 0;
+    }
+    const info = this.db
       .prepare('UPDATE device_watches SET last_attempt_at = ? WHERE id = ?')
       .run(attemptedAt, watchId);
+    return info.changes > 0;
   }
 
-  rearmWatchAlert(watchId: number): void {
+  rearmWatchAlert(
+    watchId: number,
+    expectedPoolAddress?: string,
+    expectedBaselineAt?: string
+  ): boolean {
+    const tx = this.db.transaction(() => {
+      const info =
+        expectedPoolAddress !== undefined && expectedBaselineAt !== undefined
+          ? this.db
+              .prepare(
+                `UPDATE device_watches
+                 SET alert_active = 0
+                 WHERE id = ? AND pool_address = ? AND baseline_at = ?`
+              )
+              .run(watchId, expectedPoolAddress, expectedBaselineAt)
+          : this.db
+              .prepare('UPDATE device_watches SET alert_active = 0 WHERE id = ?')
+              .run(watchId);
+      if (info.changes > 0) {
+        this.db
+          .prepare('DELETE FROM watch_alert_deliveries WHERE watch_id = ?')
+          .run(watchId);
+      }
+      return info.changes > 0;
+    });
+    return tx();
+  }
+
+  getWatchEpisodeDeliveries(
+    watchId: number,
+    poolAddress: string,
+    baselineAt: string
+  ): WatchAlertDeliveryRow[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM watch_alert_deliveries
+         WHERE watch_id = ? AND pool_address = ? AND baseline_at = ?`
+      )
+      .all(watchId, poolAddress, baselineAt) as WatchAlertDeliveryRow[];
+  }
+
+  upsertWatchEpisodeDelivery(params: {
+    watchId: number;
+    poolAddress: string;
+    baselineAt: string;
+    pushToken: string;
+    status: 'delivered' | 'failed';
+    lastAttemptAt: string;
+  }): void {
     this.db
-      .prepare('UPDATE device_watches SET alert_active = 0 WHERE id = ?')
-      .run(watchId);
+      .prepare(
+        `INSERT INTO watch_alert_deliveries (
+          watch_id, pool_address, baseline_at, push_token, status, last_attempt_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(watch_id, pool_address, baseline_at, push_token) DO UPDATE SET
+          status = excluded.status,
+          last_attempt_at = excluded.last_attempt_at`
+      )
+      .run(
+        params.watchId,
+        params.poolAddress,
+        params.baselineAt,
+        params.pushToken,
+        params.status,
+        params.lastAttemptAt
+      );
   }
 
   recordAlertEvent(params: {
@@ -569,24 +706,42 @@ export class ExitGuardsStore {
       params.expiresAt ||
       new Date(new Date(params.nowIso).getTime() + SESSION_TTL_MS).toISOString();
 
-    this.db
-      .prepare(
-        `INSERT INTO device_sessions (
-          session_token, wallet_pubkey, push_token, verified_at, expires_at, last_seen_at
-        ) VALUES (?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        params.sessionToken,
-        params.walletPubkey,
-        params.pushToken,
-        params.nowIso,
-        expiresAt,
-        params.nowIso
-      );
+    const tx = this.db.transaction(() => {
+      // A physical installation's push token belongs to at most one active wallet on this device.
+      // Unbind it from any prior wallet so switching wallets cannot leak old alerts.
+      if (params.pushToken) {
+        this.db
+          .prepare(
+            'UPDATE device_sessions SET push_token = NULL WHERE wallet_pubkey != ? AND push_token = ?'
+          )
+          .run(params.walletPubkey, params.pushToken);
+        this.db
+          .prepare(
+            'UPDATE device_watches SET push_token = NULL WHERE wallet_pubkey != ? AND push_token = ?'
+          )
+          .run(params.walletPubkey, params.pushToken);
+      }
 
-    return this.db
-      .prepare('SELECT * FROM device_sessions WHERE session_token = ?')
-      .get(params.sessionToken) as DeviceSessionRow;
+      this.db
+        .prepare(
+          `INSERT INTO device_sessions (
+            session_token, wallet_pubkey, push_token, verified_at, expires_at, last_seen_at
+          ) VALUES (?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          params.sessionToken,
+          params.walletPubkey,
+          params.pushToken,
+          params.nowIso,
+          expiresAt,
+          params.nowIso
+        );
+
+      return this.db
+        .prepare('SELECT * FROM device_sessions WHERE session_token = ?')
+        .get(params.sessionToken) as DeviceSessionRow;
+    });
+    return tx();
   }
 
   getDeviceSession(sessionToken: string, nowIso = new Date().toISOString()): DeviceSessionRow | undefined {
@@ -625,6 +780,17 @@ export class ExitGuardsStore {
     const tx = this.db.transaction(() => {
       const session = this.getDeviceSession(sessionToken, nowIso);
       if (!session) return false;
+      // Unbind this physical device token from any other wallet before binding here
+      this.db
+        .prepare(
+          'UPDATE device_sessions SET push_token = NULL WHERE wallet_pubkey != ? AND push_token = ?'
+        )
+        .run(session.wallet_pubkey, pushToken);
+      this.db
+        .prepare(
+          'UPDATE device_watches SET push_token = NULL WHERE wallet_pubkey != ? AND push_token = ?'
+        )
+        .run(session.wallet_pubkey, pushToken);
       this.db
         .prepare(
           'UPDATE device_sessions SET push_token = ?, last_seen_at = ? WHERE session_token = ?'
@@ -637,6 +803,29 @@ export class ExitGuardsStore {
             'UPDATE device_watches SET push_token = ? WHERE wallet_pubkey = ? AND push_token = ?'
           )
           .run(pushToken, session.wallet_pubkey, session.push_token);
+      }
+      return true;
+    });
+    return tx();
+  }
+
+  revokeDeviceSession(sessionToken: string): boolean {
+    const tx = this.db.transaction(() => {
+      const session = this.db
+        .prepare('SELECT * FROM device_sessions WHERE session_token = ?')
+        .get(sessionToken) as DeviceSessionRow | undefined;
+      if (!session) return false;
+
+      this.db
+        .prepare('DELETE FROM device_sessions WHERE session_token = ?')
+        .run(sessionToken);
+
+      if (session.push_token) {
+        this.db
+          .prepare(
+            'UPDATE device_watches SET push_token = NULL WHERE wallet_pubkey = ? AND push_token = ?'
+          )
+          .run(session.wallet_pubkey, session.push_token);
       }
       return true;
     });
@@ -677,7 +866,7 @@ export class ExitGuardsStore {
     const nowIso = now.toISOString();
     const snapshotsCutoff = new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000).toISOString();
     const eventsCutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
-    const intentsCutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+    const intentsCutoff = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
     const staleScanCutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
 
     this.db
