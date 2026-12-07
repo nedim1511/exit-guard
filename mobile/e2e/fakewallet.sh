@@ -75,22 +75,22 @@ fi
 # 1. Connect via MWA FakeWallet
 if tap_text 'text="Connect Wallet"' && wait_for "AUTHORIZE DAPP" 15; then
   tap_text 'resource-id="com.solana.mobilewalletadapter.fakewallet:id/btn_authorize"'
-  if wait_for "Sign Session (0 SOL Fee)" 15; then
+  if wait_for "Sign to Verify" 15; then
     ok "MWA connect succeeded"
   else
-    bad "MWA connect" "Sign Session button did not appear"
+    bad "MWA connect" "Verify wallet gate did not appear"
   fi
 else
   bad "MWA connect" "FakeWallet authorize prompt did not open"
 fi
 
 # 2. Fee-free signMessage session bind
-if tap_text 'text="Sign Session (0 SOL Fee)"' && wait_for "SIGN MESSAGE(S)" 15; then
+if tap_text 'text="Sign to Verify"' && wait_for "SIGN MESSAGE(S)" 15; then
   tap_text 'resource-id="com.solana.mobilewalletadapter.fakewallet:id/btn_authorize"'
-  if wait_for "Verified" 15; then
+  if wait_for "Your Holdings" 15; then
     ok "0-SOL MWA signMessage session verification succeeded"
   else
-    bad "session bind" "Verified badge not shown"
+    bad "session bind" "Holdings screen did not load after verify"
   fi
 else
   bad "session bind" "FakeWallet sign_payloads did not open"
@@ -103,8 +103,8 @@ else
   bad "demo preview" "Demo Wallet holdings did not load"
 fi
 
-# 4. Local Test Alert trigger
-if tap_text 'text="Send Test Alert (Local)"' && wait_for "Test alert sent" 10; then
+# 4. 5s Test Alert trigger
+if tap_text 'text="Test Alert (5s)"' && wait_for "Alert firing in 5s" 10; then
   ok "local test alert scheduled"
 else
   bad "local alert" "confirmation banner not shown"

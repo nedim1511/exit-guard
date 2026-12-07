@@ -163,31 +163,33 @@ describe('HomeScreen', () => {
     expect(exitGuardsMock.current.setDemoMode).toHaveBeenCalledWith(true)
   })
 
-  it('renders all 3 exit-truth numbers, CoinGecko attribution, and forwards demo context on local test alert', async () => {
+  it('renders all 3 exit-truth numbers, CoinGecko attribution, and forwards demo context on 5s test alert', async () => {
     const screen = await renderWithProviders(<HomeScreen />)
 
     expect(await screen.findByText('Blep')).toBeTruthy()
-    expect(screen.getByText('$2,855.55')).toBeTruthy()
-    expect(screen.getByText('2,418.75 USDC')).toBeTruthy()
+    expect(screen.getByText('2,855.55 USDC')).toBeTruthy()
+    expect(screen.getAllByText('2,418.75 USDC').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('2,382.47 USDC')).toBeTruthy()
     expect(screen.getByText('-15.3% loss')).toBeTruthy()
     expect(screen.getByText(/Data by/)).toBeTruthy()
 
-    await fireEvent.press(screen.getByText('Send Test Alert (Local)'))
+    await fireEvent.press(screen.getByTestId('send-local-alert-button'))
     expect(exitGuardsMock.current.triggerLocalTestAlert).toHaveBeenCalledWith({
       mint: '5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupump',
       symbol: 'Blep',
       isDemo: true,
       wallet: '95ddWCEqs7bX1vAPFXgAxNKmYkCvpQFiurCk4KWg2AST',
+      delaySeconds: 5,
     })
   })
 
-  it('shows Sign Session (0 SOL Fee) when wallet is connected', async () => {
+  it('shows full-screen Verify Wallet gate with Sign to Verify when wallet is connected and unverified', async () => {
     walletMock.current.account = { address: TEST_ADDRESS, label: 'Test Wallet' }
     exitGuardsMock.current.demoMode = false
 
     const screen = await renderWithProviders(<HomeScreen />)
-    const signBtn = await screen.findByText('Sign Session (0 SOL Fee)')
+    expect(await screen.findByText('Verify your wallet')).toBeTruthy()
+    const signBtn = screen.getByText('Sign to Verify')
     expect(signBtn).toBeTruthy()
 
     await fireEvent.press(signBtn)

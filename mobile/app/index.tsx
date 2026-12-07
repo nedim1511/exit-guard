@@ -2,7 +2,7 @@ import { SeekerConnectError } from '@solana-mobile/seeker-connect-react-native'
 import { useQuery } from '@tanstack/react-query'
 import { useRouter } from 'expo-router'
 import React, { useEffect, useMemo, useState } from 'react'
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { CoinGeckoAttribution } from '@/components/coingecko-attribution'
 import { useExitGuards } from '@/components/exitguards-provider'
@@ -19,12 +19,14 @@ import {
   NeuBanner,
   NeuButton,
   NeuDisclosure,
+  NeuIcon,
   NeuInput,
   NeuProgressBar,
   NeuSegmentedControl,
   NeuSkeleton,
   NeuStateReveal,
   NeuSurface,
+  NeuToast,
   StatusPill,
   StatusTone,
   TokenAvatar,
@@ -133,25 +135,22 @@ export default function HomeScreen() {
     isHydrating,
     onboardingCompleted,
     completeOnboarding,
-    replayOnboarding,
     isSessionVerified,
     isSigningSession,
     signSession,
     clearSession,
-    pushStatusMessage,
-    pushToken,
     refreshPushSetup,
     triggerLocalTestAlert,
-    triggerRemoteTestAlert,
   } = useExitGuards()
 
   const [nowMs, setNowMs] = useState(() => Date.now())
-  const [actionMsg, setActionMsg] = useState<string | null>(null)
-  const [actionErr, setActionErr] = useState<string | null>(null)
-  const [showTools, setShowTools] = useState(false)
+  const [toast, setToast] = useState<{ message: string; tone: 'info' | 'warning' | 'error' } | null>(null)
+  const [showWalletMenu, setShowWalletMenu] = useState(false)
+  const [showDevTools, setShowDevTools] = useState(false)
   const [draftApiUrl, setDraftApiUrl] = useState(apiBaseUrl)
 
-  const isPortfolioView = Boolean(account || demoMode)
+  const needsWalletVerify = Boolean(account && !isSessionVerified && !demoMode)
+  const isPortfolioView = Boolean((account && isSessionVerified) || demoMode)
 
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 5000)
@@ -161,6 +160,7 @@ export default function HomeScreen() {
   const scanQuery = useQuery({
     queryKey: ['scan', apiBaseUrl, demoMode ? 'demo' : (account?.address ?? 'none'), outputMint],
     enabled: onboardingCompleted && isPortfolioView,
+    placeholderData: (prev) => prev,
     queryFn: async () => {
       if (demoMode || !account) {
         return fetchDemoScan(apiBaseUrl, outputMint)
@@ -170,44 +170,42 @@ export default function HomeScreen() {
     retry: 1,
   })
 
+  const showToast = (message: string, tone: 'info' | 'warning' | 'error' = 'info') => {
+    setToast({ message, tone })
+  }
+
   const handleConnect = async () => {
-    setActionErr(null)
-    setActionMsg(null)
     try {
-      const connected = await connect()
+      await connect()
       setDemoMode(false)
-      setActionMsg(`Connected ${formatShortAddress(connected.address)}`)
     } catch (err) {
       if (err instanceof SeekerConnectError && err.code === 'cancelled') {
         return
       }
-      setActionErr(err instanceof Error ? err.message : 'Wallet connection failed')
+      showToast(err instanceof Error ? err.message : 'Wallet connection failed', 'error')
     }
   }
 
   const handleDisconnect = async () => {
+    setShowWalletMenu(false)
     await clearSession()
     await disconnect()
     setDemoMode(false)
   }
 
   const handleSignSession = async () => {
-    setActionErr(null)
-    setActionMsg(null)
     try {
-      const res = await signSession()
-      setActionMsg(`Wallet verified (${formatShortAddress(res.walletPubkey)})`)
+      await signSession()
+      showToast('Wallet verified')
     } catch (err) {
       if (err instanceof SeekerConnectError && err.code === 'cancelled') {
         return
       }
-      setActionErr(err instanceof Error ? err.message : 'Message signing failed')
+      showToast(err instanceof Error ? err.message : 'Signature failed', 'error')
     }
   }
 
-  const handleLocalAlert = async () => {
-    setActionErr(null)
-    setActionMsg(null)
+  const handleTestAlert = async () => {
     const firstHolding = scanQuery.data?.holdings?.[0]
     const useDemoTarget = Boolean(scanQuery.data?.isDemo || !account || (scanQuery.data?.holdings?.length ?? 0) === 0)
     const targetMint = firstHolding?.mint || SAMPLE_DEEP_LINK_MINT
@@ -222,51 +220,42 @@ export default function HomeScreen() {
         symbol: firstHolding?.symbol,
         isDemo: useDemoTarget,
         wallet: targetWallet,
+        delaySeconds: 5,
       })
-      setActionMsg('Test alert sent. Tap the notification to open the quote.')
+      showToast('Alert firing in 5s — minimize or lock screen to see it')
     } catch (err) {
-      setActionErr(err instanceof Error ? err.message : 'Local alert failed')
-    }
-  }
-
-  const handleRemoteAlert = async () => {
-    setActionErr(null)
-    setActionMsg(null)
-    const firstHolding = scanQuery.data?.holdings?.[0]
-    const targetMint = firstHolding?.mint || SAMPLE_DEEP_LINK_MINT
-    try {
-      const res = await triggerRemoteTestAlert(targetMint)
-      if (res.sent) {
-        setActionMsg(`Remote alert sent via ${res.provider.toUpperCase()}.`)
-      } else {
-        setActionErr(res.reason || 'Remote push was not delivered')
-      }
-    } catch (err) {
-      setActionErr(err instanceof Error ? err.message : 'Remote push failed')
+      showToast(err instanceof Error ? err.message : 'Could not schedule alert', 'error')
     }
   }
 
   const holdings = useMemo(() => scanQuery.data?.holdings ?? [], [scanQuery.data?.holdings])
   const isShowingDemo = demoMode || !account
+  const activeOutputSymbol = scanQuery.data?.outputSymbol ?? outputMint
+  const outputPriceUsd = scanQuery.data?.outputPriceUsd ?? (activeOutputSymbol === 'USDC' ? 1 : null)
 
   const summary = useMemo(() => {
     let realUsd = 0
+    let realOutUi = 0
     let paperUsd = 0
     let hasExecutable = false
     for (const h of holdings) {
       if (h.referenceValueUsd !== null && Number.isFinite(h.referenceValueUsd)) {
         paperUsd += h.referenceValueUsd
       }
+      if (h.executableOutUi !== null && Number.isFinite(h.executableOutUi)) {
+        realOutUi += h.executableOutUi
+        hasExecutable = true
+      }
       if (h.executableValueUsd !== null && Number.isFinite(h.executableValueUsd)) {
         realUsd += h.executableValueUsd
-        hasExecutable = true
       }
     }
     const deltaUsd = realUsd - paperUsd
+    const deltaOutUi = outputPriceUsd && outputPriceUsd > 0 ? deltaUsd / outputPriceUsd : null
     const gapPct = paperUsd > 0 ? ((paperUsd - realUsd) / paperUsd) * 100 : null
     const keptPct = gapPct !== null ? Math.max(0, Math.min(100, 100 - gapPct)) : null
-    return { realUsd, paperUsd, deltaUsd, gapPct, keptPct, hasExecutable }
-  }, [holdings])
+    return { realUsd, realOutUi, paperUsd, deltaUsd, deltaOutUi, gapPct, keptPct, hasExecutable }
+  }, [holdings, outputPriceUsd])
 
   const glowTone: GlowTone =
     summary.gapPct !== null && summary.gapPct >= 15
@@ -278,17 +267,126 @@ export default function HomeScreen() {
   const summaryAccentColor =
     glowTone === 'danger' ? Palette.error : glowTone === 'warning' ? Palette.warning : Palette.accent
 
-  // 1. Calm dark canvas while hydrating AsyncStorage so onboarding never flashes on returning launches
+  const renderWalletMenuModal = () => (
+    <Modal
+      visible={showWalletMenu}
+      transparent
+      animationType="slide"
+      statusBarTranslucent
+      onRequestClose={() => setShowWalletMenu(false)}
+    >
+      <View style={styles.modalOverlay}>
+        <Pressable style={styles.modalBackdropTap} onPress={() => setShowWalletMenu(false)} />
+        <NeuSurface depth="raised" radius={Radii.sheet} style={styles.walletSheet}>
+          <View style={styles.sheetHandle} />
+
+          <View style={styles.walletSheetHeader}>
+            <View style={styles.walletSheetTitleCol}>
+              <Text style={Typography.title}>Wallet</Text>
+              {account ? (
+                <Text style={[Typography.label, TabularNums]}>{formatShortAddress(account.address, 8)}</Text>
+              ) : null}
+            </View>
+            <StatusPill
+              label={isSessionVerified ? 'Verified' : 'Unverified'}
+              tone={isSessionVerified ? 'good' : 'warn'}
+              size="md"
+            />
+          </View>
+
+          <View style={styles.sheetActions}>
+            {isSessionVerified ? (
+              <NeuButton
+                variant="secondary"
+                label={demoMode ? 'Back to My Wallet' : 'Preview Demo Wallet'}
+                onPress={() => {
+                  setShowWalletMenu(false)
+                  setDemoMode(!demoMode)
+                }}
+                testID="toggle-demo-mode"
+              />
+            ) : null}
+
+            <NeuButton
+              variant="secondary"
+              label="Disconnect Wallet"
+              textStyle={{ color: Palette.error }}
+              onPress={() => void handleDisconnect()}
+              testID="disconnect-button"
+            />
+          </View>
+        </NeuSurface>
+      </View>
+    </Modal>
+  )
+
+  // 1. Calm dark canvas while hydrating storage
   if (isHydrating) {
     return <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']} />
   }
 
-  // 2. Step-by-step first-time onboarding (asks for notifications on the final slide)
+  // 2. Step-by-step first-time onboarding
   if (!onboardingCompleted) {
     return <OnboardingFlow onEnableNotifications={refreshPushSetup} onComplete={completeOnboarding} />
   }
 
-  // 3. Clean 2-option Intro screen before connecting or opening Demo
+  // 3. Full-screen Wallet Verification gate (connected, not yet signed)
+  if (needsWalletVerify && account) {
+    return (
+      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']} testID="verify-wallet-screen">
+        <AmbientGlow tone="emerald" />
+
+        <View style={styles.verifyContainer}>
+          <View style={styles.headerRow}>
+            <View style={styles.brandRow}>
+              <BrandLogo size={30} />
+              <Text style={Typography.title}>Exit Guards</Text>
+            </View>
+
+            <Pressable
+              style={styles.walletPillBtn}
+              onPress={() => {
+                triggerLightHaptic()
+                setShowWalletMenu(true)
+              }}
+              accessibilityRole="button"
+              testID="wallet-menu-button"
+            >
+              <View style={[styles.walletDot, { backgroundColor: Palette.warning }]} />
+              <Text style={[Typography.label, TabularNums, { color: Palette.textPrimary }]}>
+                {formatShortAddress(account.address, 4)}
+              </Text>
+              <NeuIcon name="chevron-down" color={Palette.textSecondary} size={11} />
+            </Pressable>
+          </View>
+
+          <View style={styles.verifyHero}>
+            <BrandLogo size={58} framed />
+            <Text style={[Typography.heading, styles.centerText]}>Verify your wallet</Text>
+            <Text style={[Typography.body, styles.verifySubtitle]}>
+              Sign a quick message to verify wallet ownership and enable pool liquidity alerts. No transaction is sent.
+            </Text>
+          </View>
+
+          <View style={styles.verifyFooter}>
+            <NeuButton
+              variant="primary"
+              label="Sign to Verify"
+              loading={isSigningSession}
+              onPress={() => void handleSignSession()}
+              testID="sign-session-button"
+            />
+            <Text style={[Typography.label, styles.centerText]}>0 SOL fee · Free off-chain signature</Text>
+          </View>
+        </View>
+
+        {renderWalletMenuModal()}
+        <NeuToast message={toast?.message ?? null} tone={toast?.tone} onDismiss={() => setToast(null)} />
+      </SafeAreaView>
+    )
+  }
+
+  // 4. Clean 2-option Intro screen before connecting or opening Demo
   if (!isPortfolioView) {
     return (
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']} testID="intro-screen">
@@ -304,12 +402,6 @@ export default function HomeScreen() {
           </View>
 
           <View style={styles.introFooter}>
-            {actionErr ? (
-              <NeuBanner tone="error">
-                <Text style={[Typography.bodyStrong, { color: Palette.textPrimary }]}>{actionErr}</Text>
-              </NeuBanner>
-            ) : null}
-
             <NeuButton
               variant="primary"
               label="Connect Wallet"
@@ -320,22 +412,22 @@ export default function HomeScreen() {
             <NeuButton
               variant="secondary"
               label="View Demo"
-              onPress={() => {
-                setActionErr(null)
-                setActionMsg(null)
-                setDemoMode(true)
-              }}
+              onPress={() => setDemoMode(true)}
               testID="view-demo-button"
             />
 
             <CoinGeckoAttribution compact />
           </View>
         </View>
+
+        <NeuToast message={toast?.message ?? null} tone={toast?.tone} onDismiss={() => setToast(null)} />
       </SafeAreaView>
     )
   }
 
-  // 4. Portfolio Dashboard (Demo or Connected Wallet)
+  const isSwitchingCurrency = scanQuery.isFetching && scanQuery.data?.outputSymbol !== outputMint
+
+  // 5. Portfolio Dashboard (Demo or Verified Connected Wallet)
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']}>
       <AmbientGlow tone={glowTone} />
@@ -348,14 +440,14 @@ export default function HomeScreen() {
             tintColor={Palette.accent}
             colors={[Palette.accent]}
             progressBackgroundColor={Palette.surfaceElevated}
-            refreshing={scanQuery.isRefetching}
+            refreshing={scanQuery.isRefetching && !isSwitchingCurrency}
             onRefresh={() => {
               void scanQuery.refetch()
             }}
           />
         }
       >
-        {/* Clean Brand Header — Logo + "Exit Guards" on left, clean context action on right */}
+        {/* Vertically Aligned Brand Header */}
         <View style={styles.headerRow}>
           <View style={styles.brandRow}>
             <BrandLogo size={30} />
@@ -364,11 +456,21 @@ export default function HomeScreen() {
           </View>
 
           {account ? (
-            <StatusPill
-              label={isSessionVerified ? 'Verified' : formatShortAddress(account.address, 4)}
-              tone={isSessionVerified ? 'good' : 'warn'}
-              size="md"
-            />
+            <Pressable
+              style={styles.walletPillBtn}
+              onPress={() => {
+                triggerLightHaptic()
+                setShowWalletMenu(true)
+              }}
+              accessibilityRole="button"
+              testID="wallet-menu-button"
+            >
+              <View style={[styles.walletDot, { backgroundColor: Palette.accent }]} />
+              <Text style={[Typography.label, TabularNums, { color: Palette.textPrimary }]}>
+                {formatShortAddress(account.address, 4)}
+              </Text>
+              <NeuIcon name="chevron-down" color={Palette.textSecondary} size={11} />
+            </Pressable>
           ) : (
             <Pressable
               style={styles.topPillBtn}
@@ -384,19 +486,18 @@ export default function HomeScreen() {
           )}
         </View>
 
-        {actionMsg ? (
-          <NeuBanner tone="info">
-            <Text style={[Typography.bodyStrong, { color: Palette.textPrimary }]}>{actionMsg}</Text>
-          </NeuBanner>
-        ) : null}
+        {/* Top-Level Output Currency Selector (controls the entire screen) */}
+        <View style={styles.currencyBarRow}>
+          <Text style={Typography.label}>Exit to</Text>
+          <NeuSegmentedControl
+            options={OUTPUT_OPTIONS}
+            value={outputMint}
+            onChange={setOutputMint}
+            accessibilityLabel="Output token"
+          />
+        </View>
 
-        {actionErr ? (
-          <NeuBanner tone="error">
-            <Text style={[Typography.bodyStrong, { color: Palette.textPrimary }]}>{actionErr}</Text>
-          </NeuBanner>
-        ) : null}
-
-        {/* Centered Portfolio Hero + Action Pills */}
+        {/* Hero + Stats + Holdings */}
         {scanQuery.isLoading ? (
           <HoldingsSkeleton />
         ) : scanQuery.error ? (
@@ -416,21 +517,29 @@ export default function HomeScreen() {
             </Text>
           </NeuBanner>
         ) : (
-          <NeuStateReveal style={styles.mainStack}>
-            {/* Hero Focal Figure */}
+          <NeuStateReveal style={[styles.mainStack, isSwitchingCurrency && styles.switchingOpacity]}>
+            {/* Hero Focal Figure in Selected Currency */}
             <View style={styles.heroCenter}>
-              <Text style={Typography.body}>{isShowingDemo ? 'Demo real exit value' : 'Your real exit value'}</Text>
+              <Text style={Typography.body}>
+                {isSwitchingCurrency
+                  ? `Quoting in ${outputMint}…`
+                  : isShowingDemo
+                    ? 'Demo real exit value'
+                    : 'Your real exit value'}
+              </Text>
               <Text style={[Typography.hero, TabularNums, styles.heroNumber]} adjustsFontSizeToFit numberOfLines={1}>
-                {summary.hasExecutable ? formatUsd(summary.realUsd) : '$0.00'}
+                {summary.hasExecutable
+                  ? formatTokenAmount(summary.realOutUi, activeOutputSymbol)
+                  : `0 ${activeOutputSymbol}`}
               </Text>
 
               {summary.hasExecutable && summary.gapPct !== null ? (
                 <Text style={[Typography.bodyStrong, TabularNums, { color: summaryAccentColor }]}>
                   {summary.deltaUsd <= -0.01
-                    ? `-${formatUsd(Math.abs(summary.deltaUsd))} (-${summary.gapPct.toFixed(1)}%) vs paper`
+                    ? `${formatUsd(summary.realUsd)} · -${summary.gapPct.toFixed(1)}% vs paper`
                     : summary.deltaUsd >= 0.01
-                      ? `+${formatUsd(summary.deltaUsd)} (+${Math.abs(summary.gapPct).toFixed(1)}%) vs paper`
-                      : 'Matches paper value'}
+                      ? `${formatUsd(summary.realUsd)} · +${Math.abs(summary.gapPct).toFixed(1)}% vs paper`
+                      : `${formatUsd(summary.realUsd)} · Matches paper value`}
                 </Text>
               ) : (
                 <Text style={Typography.label}>
@@ -439,44 +548,17 @@ export default function HomeScreen() {
               )}
             </View>
 
-            {/* Primary Pill Action Bar */}
-            {account ? (
-              <View style={styles.actionPillRow}>
-                {!isSessionVerified ? (
-                  <NeuButton
-                    variant="primary"
-                    label="Sign Session (0 SOL Fee)"
-                    onPress={handleSignSession}
-                    loading={isSigningSession}
-                    style={styles.flexBtn}
-                    testID="sign-session-button"
-                  />
-                ) : (
-                  <NeuButton
-                    variant="primary"
-                    label={demoMode ? 'My Wallet' : 'View Demo'}
-                    onPress={() => setDemoMode(!demoMode)}
-                    style={styles.flexBtn}
-                    testID="toggle-demo-mode"
-                  />
-                )}
-                <NeuButton
-                  variant="secondary"
-                  label="Disconnect"
-                  onPress={() => void handleDisconnect()}
-                  testID="disconnect-button"
-                />
-              </View>
-            ) : (
+            {/* Only show Connect Wallet CTA when in Demo mode & disconnected */}
+            {!account ? (
               <NeuButton
                 variant="primary"
                 label="Connect Wallet"
                 onPress={() => void handleConnect()}
                 testID="connect-wallet-button"
               />
-            )}
+            ) : null}
 
-            {/* Two-Tile Key Metrics Row */}
+            {/* Two-Tile Key Metrics Row (in Selected Currency) */}
             {holdings.length > 0 && summary.hasExecutable ? (
               <View style={styles.statGrid}>
                 <NeuSurface depth="raised" radius={Radii.lg} style={styles.statTile}>
@@ -487,26 +569,19 @@ export default function HomeScreen() {
                 </NeuSurface>
 
                 <NeuSurface depth="raised" radius={Radii.lg} style={styles.statTile}>
-                  <Text style={[Typography.title, TabularNums]}>
-                    {summary.deltaUsd < 0 ? `-${formatUsd(Math.abs(summary.deltaUsd))}` : formatUsd(summary.deltaUsd)}
+                  <Text style={[Typography.title, TabularNums]} numberOfLines={1} adjustsFontSizeToFit>
+                    {summary.deltaOutUi !== null
+                      ? `${summary.deltaOutUi < 0 ? '-' : summary.deltaOutUi > 0 ? '+' : ''}${formatTokenAmount(Math.abs(summary.deltaOutUi), activeOutputSymbol)}`
+                      : formatUsd(summary.deltaUsd)}
                   </Text>
                   <Text style={Typography.label}>Price impact</Text>
                 </NeuSurface>
               </View>
             ) : null}
 
-            {/* Section Header + USDC / SOL / SKR Pill Switch */}
-            <View style={styles.sectionHeader}>
-              <Text style={Typography.title}>{isShowingDemo ? 'Demo Wallet' : 'Holdings'}</Text>
-              <NeuSegmentedControl
-                options={OUTPUT_OPTIONS}
-                value={outputMint}
-                onChange={setOutputMint}
-                accessibilityLabel="Output token"
-              />
-            </View>
-
             {/* Holdings List Panel */}
+            <Text style={Typography.title}>{isShowingDemo ? 'Demo Holdings' : 'Your Holdings'}</Text>
+
             {holdings.length === 0 ? (
               <NeuSurface depth="raised" style={styles.emptyCard}>
                 <Text style={Typography.title}>No tokens found</Text>
@@ -537,6 +612,16 @@ export default function HomeScreen() {
                         ? formatExactRawTokenAmount(item.minOutRaw, outDecimals, item.outputSymbol)
                         : '—'
 
+                  const itemOutputPrice =
+                    item.executableOutUi && item.executableOutUi > 0 && item.executableValueUsd
+                      ? item.executableValueUsd / item.executableOutUi
+                      : outputPriceUsd
+
+                  const paperDisplay =
+                    item.referenceValueUsd !== null && itemOutputPrice && itemOutputPrice > 0
+                      ? formatTokenAmount(item.referenceValueUsd / itemOutputPrice, item.outputSymbol)
+                      : formatUsd(item.referenceValueUsd)
+
                   return (
                     <Pressable
                       key={item.mint}
@@ -553,6 +638,7 @@ export default function HomeScreen() {
                             mint: item.mint,
                             isDemo: scanQuery.data?.isDemo ? '1' : '0',
                             wallet: scanQuery.data?.walletPubkey ?? '',
+                            ...(itemOutputPrice ? { outputPriceUsd: String(itemOutputPrice) } : {}),
                           },
                         })
                       }}
@@ -605,7 +691,7 @@ export default function HomeScreen() {
                         <View style={styles.inlinePair}>
                           <Text style={Typography.caption}>Paper</Text>
                           <Text style={[Typography.label, TabularNums, { color: Palette.textPrimary }]}>
-                            {formatUsd(item.referenceValueUsd)}
+                            {paperDisplay}
                           </Text>
                         </View>
                         <View style={styles.inlinePair}>
@@ -631,69 +717,60 @@ export default function HomeScreen() {
               </NeuSurface>
             )}
 
-            {/* Quiet Bottom Alert & Settings Tools */}
+            {/* Single Clean 5-Second Alert Preview */}
             <View style={styles.footerTools}>
               <NeuSurface depth="inset" radius={Radii.lg} style={styles.toolsCard}>
                 <NeuButton
                   variant="secondary"
-                  label="Send Test Alert (Local)"
-                  onPress={() => void handleLocalAlert()}
+                  label="Test Alert (5s)"
+                  onPress={() => void handleTestAlert()}
                   testID="send-local-alert-button"
                 />
-                <NeuDisclosure
-                  title="Alert & app settings"
-                  expanded={showTools}
-                  onToggle={() => {
-                    setDraftApiUrl(apiBaseUrl)
-                    setShowTools((v) => !v)
-                  }}
-                >
-                  <View style={styles.remoteToolsBody}>
-                    <Text style={Typography.label}>{pushStatusMessage}</Text>
-                    <NeuButton
-                      variant="secondary"
-                      label="Send Remote Push"
-                      disabled={!pushToken || !isSessionVerified}
-                      onPress={() => void handleRemoteAlert()}
-                      testID="send-remote-alert-button"
-                    />
-                    <NeuButton variant="ghost" label="Replay Intro Guide" onPress={() => void replayOnboarding()} />
+                <Text style={[Typography.caption, styles.centerText]}>
+                  Fires a real notification in 5 seconds — minimize or lock your phone to preview.
+                </Text>
 
-                    {ALLOW_URL_SWITCH ? (
-                      <View style={styles.devEndpointBlock}>
-                        <Text style={Typography.label}>Backend API (Dev)</Text>
-                        <NeuInput
-                          value={draftApiUrl}
-                          onChangeText={setDraftApiUrl}
-                          autoCapitalize="none"
-                          autoCorrect={false}
-                          placeholder="https://exitguards.com"
-                        />
-                        <View style={styles.presetRow}>
-                          {AppConfig.apiPresets.map((preset) => (
-                            <NeuButton
-                              key={preset.url}
-                              variant="secondary"
-                              label={preset.label}
-                              onPress={() => setDraftApiUrl(preset.url)}
-                              style={styles.presetBtn}
-                              textStyle={Typography.label}
-                            />
-                          ))}
+                {ALLOW_URL_SWITCH ? (
+                  <NeuDisclosure
+                    title="Developer API endpoint"
+                    expanded={showDevTools}
+                    onToggle={() => {
+                      setDraftApiUrl(apiBaseUrl)
+                      setShowDevTools((v) => !v)
+                    }}
+                  >
+                    <View style={styles.devEndpointBlock}>
+                      <NeuInput
+                        value={draftApiUrl}
+                        onChangeText={setDraftApiUrl}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        placeholder="https://exitguards.com"
+                      />
+                      <View style={styles.presetRow}>
+                        {AppConfig.apiPresets.map((preset) => (
                           <NeuButton
-                            variant="primary"
-                            label="Save"
-                            onPress={async () => {
-                              await setApiBaseUrl(draftApiUrl)
-                              setShowTools(false)
-                            }}
+                            key={preset.url}
+                            variant="secondary"
+                            label={preset.label}
+                            onPress={() => setDraftApiUrl(preset.url)}
                             style={styles.presetBtn}
+                            textStyle={Typography.label}
                           />
-                        </View>
+                        ))}
+                        <NeuButton
+                          variant="primary"
+                          label="Save"
+                          onPress={async () => {
+                            await setApiBaseUrl(draftApiUrl)
+                            setShowDevTools(false)
+                          }}
+                          style={styles.presetBtn}
+                        />
                       </View>
-                    ) : null}
-                  </View>
-                </NeuDisclosure>
+                    </View>
+                  </NeuDisclosure>
+                ) : null}
               </NeuSurface>
 
               <CoinGeckoAttribution />
@@ -701,6 +778,9 @@ export default function HomeScreen() {
           </NeuStateReveal>
         )}
       </ScrollView>
+
+      {renderWalletMenuModal()}
+      <NeuToast message={toast?.message ?? null} tone={toast?.tone} onDismiss={() => setToast(null)} />
     </SafeAreaView>
   )
 }
@@ -735,6 +815,30 @@ const styles = StyleSheet.create({
   introFooter: {
     gap: Spacing.md,
   },
+  verifyContainer: {
+    flex: 1,
+    paddingHorizontal: Spacing.screen,
+    paddingTop: Spacing.sm,
+    paddingBottom: Spacing.lg,
+    justifyContent: 'space-between',
+  },
+  verifyHero: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.base,
+    paddingHorizontal: Spacing.sm,
+  },
+  verifySubtitle: {
+    textAlign: 'center',
+    maxWidth: 320,
+  },
+  verifyFooter: {
+    gap: Spacing.md,
+  },
+  centerText: {
+    textAlign: 'center',
+  },
   scrollContent: {
     paddingHorizontal: Spacing.screen,
     paddingTop: Spacing.sm,
@@ -743,6 +847,9 @@ const styles = StyleSheet.create({
   },
   mainStack: {
     gap: Spacing.lg,
+  },
+  switchingOpacity: {
+    opacity: 0.7,
   },
   skeletonWrap: {
     gap: Spacing.lg,
@@ -759,6 +866,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
+  walletPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 38,
+    paddingHorizontal: 14,
+    borderRadius: Radii.pill,
+    backgroundColor: Palette.card,
+    borderWidth: 1,
+    borderColor: Palette.borderStrong,
+  },
+  walletDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
   topPillBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -769,10 +892,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Palette.borderStrong,
   },
+  currencyBarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.md,
+  },
   devEndpointBlock: {
-    paddingTop: Spacing.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: Palette.hairline,
+    paddingTop: Spacing.xs,
     gap: Spacing.sm,
   },
   presetRow: {
@@ -785,20 +912,11 @@ const styles = StyleSheet.create({
   },
   heroCenter: {
     alignItems: 'center',
-    paddingTop: Spacing.sm,
-    paddingBottom: Spacing.xs,
+    paddingTop: Spacing.xs,
     gap: Spacing.xs,
   },
   heroNumber: {
     textAlign: 'center',
-  },
-  actionPillRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.md,
-  },
-  flexBtn: {
-    flex: 1,
   },
   statGrid: {
     flexDirection: 'row',
@@ -808,12 +926,6 @@ const styles = StyleSheet.create({
     flex: 1,
     padding: Spacing.base,
     gap: 4,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.md,
   },
   retryBtn: {
     alignSelf: 'flex-start',
@@ -898,8 +1010,39 @@ const styles = StyleSheet.create({
     padding: Spacing.base,
     gap: Spacing.sm,
   },
-  remoteToolsBody: {
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: Palette.scrim,
+    justifyContent: 'flex-end',
+  },
+  modalBackdropTap: {
+    flex: 1,
+  },
+  walletSheet: {
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
+    paddingHorizontal: Spacing.screen,
+    paddingTop: Spacing.md,
+    paddingBottom: Spacing.xl,
+    gap: Spacing.lg,
+  },
+  sheetHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: Radii.pill,
+    backgroundColor: Palette.borderStrong,
+    alignSelf: 'center',
+  },
+  walletSheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: Spacing.md,
-    paddingBottom: Spacing.xs,
+  },
+  walletSheetTitleCol: {
+    gap: 2,
+  },
+  sheetActions: {
+    gap: Spacing.md,
   },
 })

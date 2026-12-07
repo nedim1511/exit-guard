@@ -143,6 +143,7 @@ export async function scheduleLocalTestAlert(params: {
   symbol?: string
   isDemo?: boolean
   wallet?: string
+  delaySeconds?: number
 }): Promise<string> {
   await ensureNotificationChannel()
 
@@ -154,7 +155,7 @@ export async function scheduleLocalTestAlert(params: {
   }
 
   if (status !== 'granted') {
-    throw new Error('Notification permission denied. Enable notifications in Android Settings to test local alerts.')
+    throw new Error('Notification permission denied. Enable notifications in Android Settings to test alerts.')
   }
 
   const label = params.symbol || `${params.mint.slice(0, 4)}...${params.mint.slice(-4)}`
@@ -162,11 +163,14 @@ export async function scheduleLocalTestAlert(params: {
   if (params.isDemo) query.set('isDemo', '1')
   if (params.wallet) query.set('wallet', params.wallet)
   const qs = query.toString()
+  const seconds = Math.max(1, Math.round(params.delaySeconds ?? 5))
+  const timeIntervalType = Notifications.SchedulableTriggerInputTypes?.TIME_INTERVAL ?? ('timeInterval' as const)
 
   return Notifications.scheduleNotificationAsync({
     content: {
-      title: `Exit Guards Test Alert: ${label} pool reserve`,
-      body: 'Simulated -20% alert. Tap to open holding & fetch a fresh Jupiter quote.',
+      title: `Exit Guards Alert: ${label} pool -20%`,
+      body: 'Simulated liquidity drop. Tap to inspect live exit quote.',
+      priority: Notifications.AndroidNotificationPriority?.MAX ?? 'max',
       data: {
         mint: params.mint,
         url: `exitguards://holding/${params.mint}${qs ? `?${qs}` : ''}`,
@@ -175,7 +179,19 @@ export async function scheduleLocalTestAlert(params: {
         isTestAlert: 'true',
       },
     },
-    trigger: Platform.OS === 'android' ? { channelId: EXITGUARDS_ALERT_CHANNEL_ID, seconds: 1 } : null,
+    trigger:
+      Platform.OS === 'android'
+        ? {
+            type: timeIntervalType,
+            channelId: EXITGUARDS_ALERT_CHANNEL_ID,
+            seconds,
+            repeats: false,
+          }
+        : {
+            type: timeIntervalType,
+            seconds,
+            repeats: false,
+          },
   })
 }
 

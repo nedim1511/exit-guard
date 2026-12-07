@@ -61,6 +61,7 @@ export interface ExitGuardsContextValue {
     symbol?: string
     isDemo?: boolean
     wallet?: string
+    delaySeconds?: number
   }) => Promise<string>
   triggerRemoteTestAlert: (mint?: string) => Promise<{
     sent: boolean
@@ -393,7 +394,7 @@ export function ExitGuardsProvider({ children }: PropsWithChildren) {
   }, [account, apiBaseUrl, pushToken, signMessages])
 
   const triggerLocalTestAlert = useCallback(
-    async (opts?: { mint?: string; symbol?: string; isDemo?: boolean; wallet?: string }) => {
+    async (opts?: { mint?: string; symbol?: string; isDemo?: boolean; wallet?: string; delaySeconds?: number }) => {
       const targetMint = opts?.mint || SAMPLE_DEEP_LINK_MINT
       const useDemo = opts?.isDemo ?? (demoMode || !account)
       const targetWallet = opts?.wallet || (useDemo ? SAMPLE_DEMO_WALLET : account?.address)
@@ -402,6 +403,7 @@ export function ExitGuardsProvider({ children }: PropsWithChildren) {
         symbol: opts?.symbol,
         isDemo: useDemo,
         wallet: targetWallet,
+        delaySeconds: opts?.delaySeconds,
       })
       await refreshPushSetup()
       return id

@@ -29,6 +29,7 @@ import {
   NeuSkeleton,
   NeuStateReveal,
   NeuSurface,
+  NeuToast,
   StatusPill,
   StatusTone,
   TokenAvatar,
@@ -150,10 +151,12 @@ export default function HoldingDetailScreen() {
     mint,
     isDemo: isDemoParam,
     wallet: walletParam,
+    outputPriceUsd: outputPriceParam,
   } = useLocalSearchParams<{
     mint: string
     isDemo?: string
     wallet?: string
+    outputPriceUsd?: string
   }>()
   const router = useRouter()
   const queryClient = useQueryClient()
@@ -166,12 +169,13 @@ export default function HoldingDetailScreen() {
   const [isExecuting, setIsExecuting] = useState(false)
   const [isTogglingWatch, setIsTogglingWatch] = useState(false)
   const [showDetails, setShowDetails] = useState(false)
-  const [statusBanner, setStatusBanner] = useState<string | null>(null)
+  const [toast, setToast] = useState<{ message: string; tone: 'info' | 'warning' | 'error' } | null>(null)
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
 
   const mintStr = Array.isArray(mint) ? mint[0] : mint || ''
   const isDemoView = (Array.isArray(isDemoParam) ? isDemoParam[0] : isDemoParam) === '1'
   const demoWalletStr = Array.isArray(walletParam) ? walletParam[0] : walletParam || ''
+  const passedOutputPrice = Number(Array.isArray(outputPriceParam) ? outputPriceParam[0] : outputPriceParam || '')
   const queryWallet = isDemoView && demoWalletStr ? demoWalletStr : account?.address
 
   const holdingQuery = useQuery({
@@ -212,14 +216,13 @@ export default function HoldingDetailScreen() {
   const handleToggleWatch = async () => {
     if (!holding) return
     setErrorBanner(null)
-    setStatusBanner(null)
 
     if (!account) {
       try {
         await connect()
       } catch (err) {
         if (!(err instanceof SeekerConnectError && err.code === 'cancelled')) {
-          setErrorBanner(err instanceof Error ? err.message : 'Connect wallet first')
+          setToast({ message: err instanceof Error ? err.message : 'Connect wallet first', tone: 'error' })
         }
         return
       }
@@ -240,23 +243,23 @@ export default function HoldingDetailScreen() {
           mint: holding.mint,
           sessionToken: activeToken,
         })
-        setStatusBanner(`Stopped liquidity alerts for ${holding.symbol}.`)
+        setToast({ message: `Stopped alerts for ${holding.symbol}`, tone: 'info' })
       } else {
-        const res = await registerWatch(apiBaseUrl, {
+        await registerWatch(apiBaseUrl, {
           walletPubkey: account.address,
           mint: holding.mint,
           sessionToken: activeToken,
           pushToken,
         })
         triggerSuccessHaptic()
-        setStatusBanner(`Alert on: ${res.watch.poolName || holding.symbol} (-20% liquidity drop).`)
+        setToast({ message: `Watching ${holding.symbol} (-20% pool drop)`, tone: 'info' })
       }
 
       await queryClient.invalidateQueries({ queryKey: ['holding'] })
       await queryClient.invalidateQueries({ queryKey: ['scan'] })
     } catch (err) {
       if (!(err instanceof SeekerConnectError && err.code === 'cancelled')) {
-        setErrorBanner(err instanceof Error ? err.message : 'Watch update failed')
+        setToast({ message: err instanceof Error ? err.message : 'Watch update failed', tone: 'error' })
       }
     } finally {
       setIsTogglingWatch(false)
@@ -367,6 +370,24 @@ export default function HoldingDetailScreen() {
             holding.outputSymbol,
           )
         : '—'
+    : '—'
+
+  const effectiveOutputPriceUsd = holding
+    ? holding.executableOutUi && holding.executableOutUi > 0 && holding.executableValueUsd
+      ? holding.executableValueUsd / holding.executableOutUi
+      : holding.outputSymbol === 'USDC'
+        ? 1
+        : Number.isFinite(passedOutputPrice) && passedOutputPrice > 0
+          ? passedOutputPrice
+          : null
+    : null
+
+  const paperSummaryDisplay = holding
+    ? holding.referenceValueUsd !== null && effectiveOutputPriceUsd && effectiveOutputPriceUsd > 0
+      ? formatTokenAmount(holding.referenceValueUsd / effectiveOutputPriceUsd, holding.outputSymbol)
+      : holding.referenceValueUsd !== null
+        ? formatUsd(holding.referenceValueUsd)
+        : formatUsd(holding.referencePriceUsd)
     : '—'
 
   const reserveDeltaTone: StatusTone =
@@ -517,13 +538,11 @@ export default function HoldingDetailScreen() {
               </View>
             </View>
 
-            {/* Two-Tile Key Figures (matches reference middle screen) */}
+            {/* Two-Tile Key Figures (both in selected output currency) */}
             <View style={styles.statGrid}>
               <NeuSurface depth="raised" radius={Radii.lg} style={styles.statTile}>
                 <Text style={[Typography.title, TabularNums]} numberOfLines={1} adjustsFontSizeToFit>
-                  {holding.referenceValueUsd !== null
-                    ? formatUsd(holding.referenceValueUsd)
-                    : formatUsd(holding.referencePriceUsd)}
+                  {paperSummaryDisplay}
                 </Text>
                 <Text style={Typography.label}>Paper value</Text>
               </NeuSurface>
@@ -600,12 +619,6 @@ export default function HoldingDetailScreen() {
               )}
             </NeuSurface>
 
-            {statusBanner ? (
-              <NeuBanner tone="info">
-                <Text style={[Typography.bodyStrong, { color: Palette.textPrimary }]}>{statusBanner}</Text>
-              </NeuBanner>
-            ) : null}
-
             {errorBanner ? (
               <NeuBanner tone="error">
                 <Text style={[Typography.bodyStrong, { color: Palette.textPrimary }]}>{errorBanner}</Text>
@@ -624,6 +637,12 @@ export default function HoldingDetailScreen() {
                     <View style={styles.detailRow}>
                       <Text style={Typography.label}>Spot price</Text>
                       <Text style={[Typography.bodyStrong, TabularNums]}>{formatUsd(holding.referencePriceUsd)}</Text>
+                    </View>
+                  ) : null}
+                  {holding.referenceValueUsd !== null ? (
+                    <View style={styles.detailRow}>
+                      <Text style={Typography.label}>Paper USD value</Text>
+                      <Text style={[Typography.bodyStrong, TabularNums]}>{formatUsd(holding.referenceValueUsd)}</Text>
                     </View>
                   ) : null}
                   {holding.executableValueUsd !== null ? (
@@ -816,6 +835,7 @@ export default function HoldingDetailScreen() {
           </NeuSurface>
         </View>
       </Modal>
+      <NeuToast message={toast?.message ?? null} tone={toast?.tone} onDismiss={() => setToast(null)} />
     </SafeAreaView>
   )
 }

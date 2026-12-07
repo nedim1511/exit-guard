@@ -734,6 +734,41 @@ export function NeuStateReveal({ children, style }: { children: React.ReactNode;
   return <Animated.View style={[animStyle, style]}>{children}</Animated.View>
 }
 
+export function NeuToast({
+  message,
+  tone = 'info',
+  onDismiss,
+  durationMs = 3200,
+}: {
+  message: string | null
+  tone?: 'info' | 'warning' | 'error'
+  onDismiss: () => void
+  durationMs?: number
+}) {
+  useEffect(() => {
+    if (!message) return
+    const id = setTimeout(onDismiss, durationMs)
+    return () => clearTimeout(id)
+  }, [durationMs, message, onDismiss])
+
+  if (!message) return null
+
+  const dotColor = tone === 'error' ? Palette.error : tone === 'warning' ? Palette.warning : Palette.accent
+
+  return (
+    <View pointerEvents="box-none" style={styles.toastAnchor}>
+      <NeuStateReveal>
+        <Pressable onPress={onDismiss} style={styles.toastPill}>
+          <View style={[styles.toastDot, { backgroundColor: dotColor }]} />
+          <Text style={styles.toastText} numberOfLines={2}>
+            {message}
+          </Text>
+        </Pressable>
+      </NeuStateReveal>
+    </View>
+  )
+}
+
 export function NeuBanner({
   tone,
   children,
@@ -800,7 +835,6 @@ const styles = StyleSheet.create({
     gap: 6,
     borderRadius: Radii.pill,
     backgroundColor: 'rgba(255, 255, 255, 0.065)',
-    alignSelf: 'flex-start',
   },
   pillDot: {
     width: 6,
@@ -956,6 +990,48 @@ const styles = StyleSheet.create({
   progressFill: {
     height: '100%',
     borderRadius: Radii.pill,
+  },
+  toastAnchor: {
+    position: 'absolute',
+    left: Spacing.screen,
+    right: Spacing.screen,
+    bottom: 28,
+    alignItems: 'center',
+    zIndex: 50,
+  },
+  toastPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#1B232D',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    borderRadius: Radii.pill,
+    paddingHorizontal: 18,
+    paddingVertical: 13,
+    maxWidth: '100%',
+    boxShadow: [
+      {
+        offsetX: 0,
+        offsetY: 12,
+        blurRadius: 28,
+        spreadDistance: -6,
+        color: 'rgba(0, 0, 0, 0.85)',
+      },
+    ],
+  },
+  toastDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    flexShrink: 0,
+  },
+  toastText: {
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '600',
+    color: Palette.textPrimary,
+    flexShrink: 1,
   },
   bannerWrap: {
     borderRadius: Radii.md,
