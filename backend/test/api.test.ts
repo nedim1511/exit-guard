@@ -442,4 +442,126 @@ describe('ExitGuards backend API', () => {
     expect(delWatch.status).toBe(200);
     expect(delWatch.body.deleted).toBe(true);
   });
+
+  it('syncs rotated FCM push tokens per installation without hijacking other devices, and enforces auth & session expiry', async () => {
+    const { ctx, wallet, walletPubkey, push } = createMockContext();
+
+    // Unauthenticated request with invalid body MUST return 401 (auth checked before body validation)
+    const unauthBadBody = await request(ctx.app)
+      .post('/api/auth/push-token')
+      .send({ pushToken: 'bad' });
+    expect(unauthBadBody.status).toBe(401);
+
+    // Sign in Device A (initially without push token) and register watch
+    const cA = await request(ctx.app).post('/api/auth/challenge').send({ walletPubkey });
+    const sigA = nacl.sign.detached(Buffer.from(cA.body.message, 'utf8'), wallet.secretKey);
+    const vA = await request(ctx.app).post('/api/auth/verify-session').send({
+      walletPubkey,
+      nonce: cA.body.nonce,
+      signatureBase64: Buffer.from(sigA).toString('base64'),
+      pushToken: null,
+    });
+    const sessionA = vA.body.sessionToken as string;
+    expect(vA.body.pushRegistered).toBe(false);
+
+    // Invalid body with valid session returns 400
+    const authBadBody = await request(ctx.app)
+      .post('/api/auth/push-token')
+      .set('x-session-token', sessionA)
+      .send({ pushToken: 'short' });
+    expect(authBadBody.status).toBe(400);
+
+    // Sync Device A via x-session-token and create watch
+    const syncA = await request(ctx.app)
+      .post('/api/auth/push-token')
+      .set('x-session-token', sessionA)
+      .send({ pushToken: 'device-a-fcm-token-11111' });
+    expect(syncA.status).toBe(200);
+    expect(syncA.body.pushRegistered).toBe(true);
+
+    await request(ctx.app)
+      .post('/api/watch')
+      .set('x-session-token', sessionA)
+      .send({ walletPubkey, mint: MINT_THIN });
+    expect(ctx.store.getWatchesForWallet(walletPubkey)[0].push_token).toBe(
+      'device-a-fcm-token-11111'
+    );
+
+    // Sign in Device B on the SAME wallet
+    const cB = await request(ctx.app).post('/api/auth/challenge').send({ walletPubkey });
+    const sigB = nacl.sign.detached(Buffer.from(cB.body.message, 'utf8'), wallet.secretKey);
+    const vB = await request(ctx.app).post('/api/auth/verify-session').send({
+      walletPubkey,
+      nonce: cB.body.nonce,
+      signatureBase64: Buffer.from(sigB).toString('base64'),
+      pushToken: 'device-b-fcm-token-11111',
+    });
+    const sessionB = vB.body.sessionToken as string;
+
+    // Rotate Device B via Authorization: Bearer — MUST NOT overwrite Device A's watch or session!
+    const syncB = await request(ctx.app)
+      .post('/api/auth/push-token')
+      .set('Authorization', `Bearer ${sessionB}`)
+      .send({ pushToken: 'device-b-fcm-token-22222' });
+    expect(syncB.status).toBe(200);
+
+    expect(ctx.store.getDeviceSession(sessionA)?.push_token).toBe('device-a-fcm-token-11111');
+    expect(ctx.store.getDeviceSession(sessionB)?.push_token).toBe('device-b-fcm-token-22222');
+    expect(ctx.store.getWatchesForWallet(walletPubkey)[0].push_token).toBe(
+      'device-a-fcm-token-11111'
+    );
+    expect(ctx.store.getActivePushTokensForWallet(walletPubkey).sort()).toEqual([
+      'device-a-fcm-token-11111',
+      'device-b-fcm-token-22222',
+    ]);
+
+    // Rotating Device A replaces ONLY Device A's token
+    const rotateA = await request(ctx.app)
+      .post('/api/auth/push-token')
+      .set('x-session-token', sessionA)
+      .send({ pushToken: 'device-a-fcm-token-22222' });
+    expect(rotateA.status).toBe(200);
+    expect(ctx.store.getWatchesForWallet(walletPubkey)[0].push_token).toBe(
+      'device-a-fcm-token-22222'
+    );
+    expect(ctx.store.getDeviceSession(sessionB)?.push_token).toBe('device-b-fcm-token-22222');
+
+    // /api/push/test for Device A sends to Device A's rotated token
+    const testPushA = await request(ctx.app)
+      .post('/api/push/test')
+      .set('x-session-token', sessionA)
+      .send({ walletPubkey, mint: MINT_THIN });
+    expect(testPushA.status).toBe(200);
+    expect(push.sendAlert).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        pushToken: 'device-a-fcm-token-22222',
+      })
+    );
+
+    // Expired session & blank-expiry legacy session MUST be rejected with 401
+    const pastIso = new Date(Date.now() - 1_000).toISOString();
+    ctx.store.createDeviceSession({
+      sessionToken: 'expired-session-token-123456',
+      walletPubkey,
+      pushToken: 'old-token-1234567890',
+      nowIso: pastIso,
+      expiresAt: pastIso,
+    });
+    const expiredRes = await request(ctx.app)
+      .post('/api/auth/push-token')
+      .set('x-session-token', 'expired-session-token-123456')
+      .send({ pushToken: 'cannot-update-expired-token' });
+    expect(expiredRes.status).toBe(401);
+
+    ctx.store.db
+      .prepare(
+        "INSERT INTO device_sessions (session_token, wallet_pubkey, push_token, verified_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, '', ?)"
+      )
+      .run('blank-expiry-session-123456', walletPubkey, null, pastIso, pastIso);
+    const blankRes = await request(ctx.app)
+      .post('/api/auth/push-token')
+      .set('x-session-token', 'blank-expiry-session-123456')
+      .send({ pushToken: 'cannot-update-blank-expiry' });
+    expect(blankRes.status).toBe(401);
+  });
 });

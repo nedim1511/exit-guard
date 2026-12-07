@@ -18,6 +18,10 @@ const verifySchema = z.object({
   pushToken: z.string().min(10).max(512).nullable().optional(),
 });
 
+const pushTokenSyncSchema = z.object({
+  pushToken: z.string().min(10).max(512),
+});
+
 export function verifySolanaMessageSignature(params: {
   walletPubkey: string;
   message: string;
@@ -178,6 +182,56 @@ export function createAuthRouter(store: ExitGuardsStore) {
       verifiedAt: session.verified_at,
       pushRegistered: Boolean(session.push_token),
     });
+  });
+
+  router.post('/push-token', (req, res) => {
+    const headerToken = req.headers['x-session-token'];
+    const authHeader = req.headers.authorization;
+    const sessionToken =
+      typeof headerToken === 'string' && headerToken.trim()
+        ? headerToken.trim()
+        : typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+          ? authHeader.slice('Bearer '.length).trim()
+          : '';
+
+    if (!sessionToken) {
+      res.status(401).json({
+        error: 'Verified MWA session required to sync push token',
+        code: 'SESSION_REQUIRED',
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const session = store.getDeviceSession(sessionToken, nowIso);
+    if (!session) {
+      res.status(401).json({
+        error: 'Session not found or expired',
+        code: 'SESSION_REQUIRED',
+      });
+      return;
+    }
+
+    const parsed = pushTokenSyncSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid pushToken', code: 'INVALID_REQUEST' });
+      return;
+    }
+
+    const updated = store.updateSessionPushToken(
+      sessionToken,
+      parsed.data.pushToken,
+      nowIso
+    );
+    if (!updated) {
+      res.status(401).json({
+        error: 'Session not found or expired',
+        code: 'SESSION_REQUIRED',
+      });
+      return;
+    }
+
+    res.json({ ok: true, pushRegistered: true });
   });
 
   return router;

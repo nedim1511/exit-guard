@@ -142,23 +142,27 @@ export function createWatchRouter(deps: {
 
       const nowIso = new Date().toISOString();
       const pushToken = parsed.data.pushToken ?? session.push_token ?? null;
-      if (parsed.data.pushToken) {
-        deps.store.updateSessionPushToken(
-          session.session_token,
-          parsed.data.pushToken,
-          nowIso
-        );
-      }
+      const registerWatchTx = deps.store.db.transaction(() => {
+        if (parsed.data.pushToken) {
+          deps.store.updateSessionPushToken(
+            session.session_token,
+            parsed.data.pushToken,
+            nowIso
+          );
+        }
 
-      const watch = deps.store.upsertDeviceWatch({
-        walletPubkey,
-        pushToken,
-        mint,
-        poolAddress: pinned.poolAddress,
-        thresholdPct: deps.config.watchThresholdPct,
-        baselineReserveUsd: pinned.currentReserveUsd,
-        nowIso,
+        return deps.store.upsertDeviceWatch({
+          walletPubkey,
+          pushToken,
+          mint,
+          poolAddress: pinned.poolAddress,
+          thresholdPct: deps.config.watchThresholdPct,
+          baselineReserveUsd: pinned.currentReserveUsd!,
+          nowIso,
+        });
       });
+      const watch = registerWatchTx();
+      const activeTokens = deps.store.getActivePushTokensForWallet(walletPubkey, nowIso);
 
       res.json({
         ok: true,
@@ -170,7 +174,7 @@ export function createWatchRouter(deps: {
           baselineReserveUsd: watch.baseline_reserve_usd,
           baselineAt: watch.baseline_at,
           currentReserveUsd: pinned.currentReserveUsd,
-          pushTokenRegistered: Boolean(watch.push_token),
+          pushTokenRegistered: Boolean(watch.push_token || activeTokens.length > 0),
         },
       });
     } catch (err) {

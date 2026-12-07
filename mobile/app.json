@@ -48,7 +48,12 @@
         }
       ],
       "expo-web-browser",
-      "expo-notifications"
+      [
+        "expo-notifications",
+        {
+          "defaultChannel": "exitguards-alerts"
+        }
+      ]
     ],
     "experiments": {
       "reactCompiler": true,

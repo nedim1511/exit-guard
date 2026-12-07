@@ -173,23 +173,46 @@ export class ReservePollerService {
             ? new Date(baselineAt).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
             : 'baseline';
 
-          const pushResult = watch.push_token
-            ? await this.push.sendAlert({
-                pushToken: watch.push_token,
-                title: `ExitGuards Alert: ${poolLabel}`,
-                body: `This pool's USD reserve fell ${roundedDrop}% since ${baselineLabel}.`,
-                data: {
-                  mint: watch.mint,
-                  poolAddress,
-                  dropPct: String(roundedDrop),
-                  url: `exitguards://holding/${watch.mint}`,
-                },
-              })
-            : {
-                sent: false,
-                provider: 'unconfigured' as const,
-                reason: 'No push token registered',
-              };
+          const sessionTokens = this.store.getActivePushTokensForWallet(
+            watch.wallet_pubkey,
+            nowIso
+          );
+          const targetTokens =
+            sessionTokens.length > 0
+              ? sessionTokens
+              : watch.push_token
+                ? [watch.push_token]
+                : [];
+
+          let pushResult: {
+            sent: boolean;
+            provider: 'fcm' | 'expo' | 'unconfigured';
+            reason?: string;
+          } = {
+            sent: false,
+            provider: 'unconfigured',
+            reason: 'No push token registered',
+          };
+
+          if (targetTokens.length > 0) {
+            const results = await Promise.all(
+              targetTokens.map((token) =>
+                this.push.sendAlert({
+                  pushToken: token,
+                  title: `ExitGuards Alert: ${poolLabel}`,
+                  body: `This pool's USD reserve fell ${roundedDrop}% since ${baselineLabel}.`,
+                  data: {
+                    mint: watch.mint,
+                    poolAddress,
+                    dropPct: String(roundedDrop),
+                    url: `exitguards://holding/${watch.mint}`,
+                  },
+                })
+              )
+            );
+            const firstSuccess = results.find((r) => r.sent);
+            pushResult = firstSuccess ?? results[0];
+          }
 
           if (pushResult.sent) {
             this.store.markWatchAlertDelivered(watch.id, nowIso);

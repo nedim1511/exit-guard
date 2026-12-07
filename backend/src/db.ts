@@ -193,6 +193,23 @@ export function createDatabase(dbPath: string): Database.Database {
   ensureColumn(db, 'device_watches', 'last_attempt_at', 'TEXT');
   ensureColumn(db, 'device_sessions', 'expires_at', "TEXT NOT NULL DEFAULT ''");
 
+  // Backfill legacy sessions that predated expires_at so they cannot live indefinitely
+  const legacySessions = db
+    .prepare("SELECT session_token, verified_at FROM device_sessions WHERE expires_at = ''")
+    .all() as Array<{ session_token: string; verified_at: string }>;
+  for (const row of legacySessions) {
+    const verifiedMs = Date.parse(row.verified_at);
+    if (!Number.isFinite(verifiedMs)) {
+      db.prepare('DELETE FROM device_sessions WHERE session_token = ?').run(row.session_token);
+    } else {
+      const backfilledExpiry = new Date(verifiedMs + SESSION_TTL_MS).toISOString();
+      db.prepare('UPDATE device_sessions SET expires_at = ? WHERE session_token = ?').run(
+        backfilledExpiry,
+        row.session_token
+      );
+    }
+  }
+
   return db;
 }
 
@@ -567,14 +584,6 @@ export class ExitGuardsStore {
         params.nowIso
       );
 
-    if (params.pushToken) {
-      this.db
-        .prepare(
-          'UPDATE device_watches SET push_token = ? WHERE wallet_pubkey = ?'
-        )
-        .run(params.pushToken, params.walletPubkey);
-    }
-
     return this.db
       .prepare('SELECT * FROM device_sessions WHERE session_token = ?')
       .get(params.sessionToken) as DeviceSessionRow;
@@ -585,7 +594,7 @@ export class ExitGuardsStore {
       .prepare('SELECT * FROM device_sessions WHERE session_token = ?')
       .get(sessionToken) as DeviceSessionRow | undefined;
     if (!session) return undefined;
-    if (session.expires_at && session.expires_at < nowIso) {
+    if (!session.expires_at || session.expires_at <= nowIso) {
       this.db
         .prepare('DELETE FROM device_sessions WHERE session_token = ?')
         .run(sessionToken);
@@ -594,12 +603,44 @@ export class ExitGuardsStore {
     return session;
   }
 
-  updateSessionPushToken(sessionToken: string, pushToken: string, nowIso: string): void {
-    this.db
+  getActivePushTokensForWallet(
+    walletPubkey: string,
+    nowIso = new Date().toISOString()
+  ): string[] {
+    const rows = this.db
       .prepare(
-        'UPDATE device_sessions SET push_token = ?, last_seen_at = ? WHERE session_token = ?'
+        `SELECT DISTINCT push_token
+         FROM device_sessions
+         WHERE wallet_pubkey = ?
+           AND push_token IS NOT NULL
+           AND push_token != ''
+           AND expires_at != ''
+           AND expires_at > ?`
       )
-      .run(pushToken, nowIso, sessionToken);
+      .all(walletPubkey, nowIso) as Array<{ push_token: string }>;
+    return rows.map((r) => r.push_token);
+  }
+
+  updateSessionPushToken(sessionToken: string, pushToken: string, nowIso: string): boolean {
+    const tx = this.db.transaction(() => {
+      const session = this.getDeviceSession(sessionToken, nowIso);
+      if (!session) return false;
+      this.db
+        .prepare(
+          'UPDATE device_sessions SET push_token = ?, last_seen_at = ? WHERE session_token = ?'
+        )
+        .run(pushToken, nowIso, sessionToken);
+      // Only update watches whose fallback token belonged to THIS installation's prior token
+      if (session.push_token && session.push_token !== pushToken) {
+        this.db
+          .prepare(
+            'UPDATE device_watches SET push_token = ? WHERE wallet_pubkey = ? AND push_token = ?'
+          )
+          .run(pushToken, session.wallet_pubkey, session.push_token);
+      }
+      return true;
+    });
+    return tx();
   }
 
   saveSwapIntent(intent: SwapIntentRow): void {
@@ -654,7 +695,7 @@ export class ExitGuardsStore {
       .prepare('DELETE FROM auth_nonces WHERE expires_at < ?')
       .run(nowIso);
     this.db
-      .prepare("DELETE FROM device_sessions WHERE expires_at != '' AND expires_at < ?")
+      .prepare("DELETE FROM device_sessions WHERE expires_at = '' OR expires_at <= ?")
       .run(nowIso);
     this.db
       .prepare('DELETE FROM swap_intents WHERE created_at < ?')

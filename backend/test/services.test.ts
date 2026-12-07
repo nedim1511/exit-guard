@@ -206,6 +206,128 @@ describe('ExitGuards core services', () => {
     expect(store.getWatchesForWallet(wallet)[0].baseline_reserve_usd).toBe(120_000);
   });
 
+  it('fans out pool reserve alerts to every active device session on the same wallet without cross-wallet leaks', async () => {
+    const db = createDatabase(':memory:');
+    const store = new ExitGuardsStore(db);
+    const wallet1 = Keypair.generate().publicKey.toBase58();
+    const wallet2 = Keypair.generate().publicKey.toBase58();
+    const nowIso = new Date().toISOString();
+    const futureIso = new Date(Date.now() + 3_600_000).toISOString();
+
+    store.createDeviceSession({
+      sessionToken: 'wallet1-dev-a-session',
+      walletPubkey: wallet1,
+      pushToken: 'wallet1-device-a-token',
+      nowIso,
+      expiresAt: futureIso,
+    });
+    store.createDeviceSession({
+      sessionToken: 'wallet1-dev-b-session',
+      walletPubkey: wallet1,
+      pushToken: 'wallet1-device-b-token',
+      nowIso,
+      expiresAt: futureIso,
+    });
+    store.createDeviceSession({
+      sessionToken: 'wallet2-dev-c-session',
+      walletPubkey: wallet2,
+      pushToken: 'wallet2-device-c-token',
+      nowIso,
+      expiresAt: futureIso,
+    });
+
+    // Exact expiry boundary must be rejected by getDeviceSession
+    store.createDeviceSession({
+      sessionToken: 'boundary-expired-session',
+      walletPubkey: wallet1,
+      pushToken: 'expired-device-token',
+      nowIso,
+      expiresAt: nowIso,
+    });
+    expect(store.getDeviceSession('boundary-expired-session', nowIso)).toBeUndefined();
+
+    store.pinMintPool({
+      poolAddress: POOL_A,
+      mint: MINT_BONK,
+      poolName: 'BONK / SOL',
+      reserveUsd: 100_000,
+      nowIso,
+      source: 'user',
+    });
+    store.upsertDeviceWatch({
+      walletPubkey: wallet1,
+      pushToken: 'wallet1-device-a-token',
+      mint: MINT_BONK,
+      poolAddress: POOL_A,
+      thresholdPct: 20,
+      baselineReserveUsd: 100_000,
+      nowIso,
+    });
+
+    const getPoolsMulti = vi.fn().mockResolvedValueOnce(
+      new Map([
+        [
+          POOL_A,
+          {
+            address: POOL_A,
+            name: 'BONK / SOL',
+            reserveInUsd: 70_000,
+            poolCreatedAt: null,
+            baseTokenAddress: MINT_BONK,
+            quoteTokenAddress: null,
+            baseTokenPriceUsd: 0.00001,
+            quoteTokenPriceUsd: 100,
+          },
+        ],
+      ])
+    );
+    const sendAlert = vi.fn().mockResolvedValue({
+      sent: true,
+      provider: 'fcm',
+      messageId: 'msg-fanout',
+    });
+    const poller = new ReservePollerService(
+      loadConfig({ sqlitePath: ':memory:', demoWalletPubkey: '' }),
+      store,
+      { getPoolsMulti } as unknown as CoinGeckoService,
+      { sendAlert } as unknown as PushService,
+      { scanWallet: vi.fn() } as unknown as ScannerService
+    );
+
+    const res = await poller.runCycle();
+    expect(res.alertsTriggered).toBe(1);
+    const sentTokens = sendAlert.mock.calls.map((c) => c[0].pushToken).sort();
+    expect(sentTokens).toEqual(['wallet1-device-a-token', 'wallet1-device-b-token']);
+  });
+
+  it('backfills blank expires_at on migrated legacy sessions using the 30-day TTL', () => {
+    const tmpDb = `/tmp/exitguards-legacy-mig-${Date.now()}.db`;
+    const db1 = createDatabase(tmpDb);
+    const wallet = Keypair.generate().publicKey.toBase58();
+    const oldIso = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString();
+    const recentIso = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
+    db1
+      .prepare(
+        "INSERT INTO device_sessions (session_token, wallet_pubkey, push_token, verified_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, '', ?)"
+      )
+      .run('legacy-old-session', wallet, 'tok-old', oldIso, oldIso);
+    db1
+      .prepare(
+        "INSERT INTO device_sessions (session_token, wallet_pubkey, push_token, verified_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, '', ?)"
+      )
+      .run('legacy-recent-session', wallet, 'tok-recent', recentIso, recentIso);
+    db1.close();
+
+    // Re-opening runs migration backfill
+    const db2 = createDatabase(tmpDb);
+    const store2 = new ExitGuardsStore(db2);
+    expect(store2.getDeviceSession('legacy-old-session')).toBeUndefined();
+    const recent = store2.getDeviceSession('legacy-recent-session');
+    expect(recent).toBeDefined();
+    expect(recent?.expires_at).not.toBe('');
+    db2.close();
+  });
+
   it('verifies swap receipts strictly: rejects ordinary deposits, non-fee-payer txs, missing metadata, and detects expired blockhash', async () => {
     const solana = new SolanaService('https://api.mainnet-beta.solana.com');
     const wallet = Keypair.generate();
