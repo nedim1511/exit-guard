@@ -1,0 +1,999 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Exit Guards — Real Solana Exit Payouts for Seeker</title>
+  <meta name="description" content="Wallets multiply spot price by balance. Exit Guards quotes selling 100% of your Solana tokens to USDC, SOL, or SKR—and alerts you before pool liquidity drains.">
+  <meta name="theme-color" content="#090D10">
+  <link rel="canonical" href="https://exitguards.com/">
+
+  <!-- Multi-format favicons generated from the Exit Guards mobile app icon -->
+  <link rel="icon" href="./favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="./favicon.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
+
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://exitguards.com/">
+  <meta property="og:title" content="Exit Guards — True Exit Value Before You Sell">
+  <meta property="og:description" content="Full-position Jupiter quotes to USDC, SOL, or SKR, 60-second CoinGecko Pro pool reserve alerts, and verified on-chain receipts on Solana Seeker.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Exit Guards — Real Solana Exit Payouts for Seeker">
+  <meta name="twitter:description" content="See what your Solana tokens really pay when you sell 100%—and catch draining pools early.">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- Sticky Atmospheric Header -->
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#top" aria-label="Exit Guards home">
+        <img class="brand-logo" src="./assets/brand-logo.png" alt="" width="30" height="30">
+        <span class="brand-wordmark">Exit Guards</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <a href="#live-quote">Live Quote</a>
+        <a href="#pool-radar">Pool Radar</a>
+        <a href="#seeker-flow">How It Works</a>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="pill-cta pill-cta--light pill-cta--sm" data-open-modal="seeker-modal">
+          <span>Get Seeker App</span>
+          <span class="pill-cta-orb" aria-hidden="true">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+              <path d="M3.5 8H12.5M12.5 8L8.5 4M12.5 8L8.5 12" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- HERO: Studio Spotlight + Dual Angled Mobile Phones + Frosted Floating App Cards -->
+    <section class="hero">
+      <div class="hero-ambient" aria-hidden="true"></div>
+      <div class="hero-grid-veil" aria-hidden="true"></div>
+
+      <div class="hero-copy">
+        <h1 class="hero-title">
+          Exit Truth <span class="serif-italic">Beneath</span><br>
+          <span class="serif-italic">The Paper Price</span>
+        </h1>
+        <p class="hero-subtitle">
+          Wallets multiply spot price by balance. Exit Guards quotes selling 100% of your Solana holdings to USDC, SOL, or SKR—and alerts you before pool liquidity drains.
+        </p>
+
+        <div class="hero-actions">
+          <button type="button" class="pill-cta pill-cta--emerald" data-open-modal="seeker-modal">
+            <span>Get Seeker App</span>
+            <span class="pill-cta-orb" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+                <path d="M3.5 8H12.5M12.5 8L8.5 4M12.5 8L8.5 12" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+          </button>
+          <a href="#live-quote" class="pill-cta pill-cta--glass">
+            <span>Try Live Quote</span>
+          </a>
+        </div>
+
+        <div class="hero-meta">
+          <span>Solana Seeker</span>
+          <span class="meta-dot" aria-hidden="true"></span>
+          <span>Non-custodial MWA</span>
+          <span class="meta-dot" aria-hidden="true"></span>
+          <a href="https://www.coingecko.com" target="_blank" rel="noopener noreferrer" class="meta-link">
+            Data by CoinGecko <span aria-hidden="true">↗</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- Dual Tilted Smartphones Showcase -->
+      <div class="hero-stage" aria-label="Exit Guards mobile app screens preview">
+        <div class="stage-spotlight" aria-hidden="true"></div>
+
+        <div class="phones-cluster">
+          <!-- Left Tilted Phone: Home Portfolio Screen (mirrors mobile/app/index.tsx) -->
+          <div class="phone-device phone-left">
+            <div class="phone-bezel">
+              <div class="phone-notch" aria-hidden="true"></div>
+              <div class="phone-screen phone-screen--home">
+                <div class="phone-glow phone-glow--coral" aria-hidden="true"></div>
+
+                <div class="phone-statusbar">
+                  <span>9:41</span>
+                  <span class="status-icons" aria-hidden="true">
+                    <span class="sig-bar"></span>
+                    <span class="batt-icon"></span>
+                  </span>
+                </div>
+
+                <div class="app-topbar">
+                  <div class="app-brand">
+                    <img src="./assets/brand-logo.png" alt="" width="18" height="18">
+                    <span>Exit Guards</span>
+                    <span class="app-pill-tag">DEMO</span>
+                  </div>
+                  <span class="app-mini-pill">Exit Demo</span>
+                </div>
+
+                <div class="app-currency-row">
+                  <span class="app-muted-sm">Exit to</span>
+                  <div class="app-seg">
+                    <span class="app-seg-item is-active">USDC</span>
+                    <span class="app-seg-item">SOL</span>
+                    <span class="app-seg-item">SKR</span>
+                  </div>
+                </div>
+
+                <div class="app-hero-block">
+                  <div class="app-muted-sm">Demo real exit value</div>
+                  <div class="app-hero-num tabular">24,207 USDC</div>
+                  <div class="app-delta-coral tabular">$24,207 · -20.4% vs paper</div>
+                </div>
+
+                <div class="app-stat-grid">
+                  <div class="app-stat-tile">
+                    <div class="app-stat-val text-coral tabular">79.6%</div>
+                    <div class="app-stat-lbl">Value kept on exit</div>
+                  </div>
+                  <div class="app-stat-tile">
+                    <div class="app-stat-val tabular">-6,128 USDC</div>
+                    <div class="app-stat-lbl">Price impact</div>
+                  </div>
+                </div>
+
+                <div class="app-section-lbl">Demo Holdings</div>
+
+                <div class="app-holdings-sheet">
+                  <div class="app-holding-row">
+                    <div class="app-holding-top">
+                      <div class="app-token-id">
+                        <span class="app-avatar av-coral">FL</span>
+                        <div>
+                          <div class="app-sym">FLOAT</div>
+                          <div class="app-bal tabular">148,500</div>
+                        </div>
+                      </div>
+                      <div class="app-holding-right">
+                        <div class="app-out tabular">1,412.80 USDC</div>
+                        <div class="app-gap text-coral tabular">-34.2% loss</div>
+                      </div>
+                    </div>
+                    <div class="app-bar"><span class="app-bar-fill fill-coral" style="width: 66%"></span></div>
+                  </div>
+
+                  <div class="app-holding-row">
+                    <div class="app-holding-top">
+                      <div class="app-token-id">
+                        <span class="app-avatar av-amber">OR</span>
+                        <div>
+                          <div class="app-sym">ORBT</div>
+                          <div class="app-bal tabular">42,100</div>
+                        </div>
+                      </div>
+                      <div class="app-holding-right">
+                        <div class="app-out tabular">1,439.92 USDC</div>
+                        <div class="app-gap text-amber tabular">-12.2% loss</div>
+                      </div>
+                    </div>
+                    <div class="app-bar"><span class="app-bar-fill fill-amber" style="width: 88%"></span></div>
+                  </div>
+
+                  <div class="app-holding-row">
+                    <div class="app-holding-top">
+                      <div class="app-token-id">
+                        <span class="app-avatar av-emerald">JU</span>
+                        <div>
+                          <div class="app-sym">JUPX</div>
+                          <div class="app-bal tabular">1,120</div>
+                        </div>
+                      </div>
+                      <div class="app-holding-right">
+                        <div class="app-out tabular">912.15 USDC</div>
+                        <div class="app-gap text-emerald tabular">-0.9%</div>
+                      </div>
+                    </div>
+                    <div class="app-bar"><span class="app-bar-fill fill-emerald" style="width: 99%"></span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Tilted Phone: Holding Detail Screen (mirrors mobile/app/holding/[mint].tsx) -->
+          <div class="phone-device phone-right">
+            <div class="phone-bezel">
+              <div class="phone-notch" aria-hidden="true"></div>
+              <div class="phone-screen phone-screen--detail">
+                <div class="phone-glow phone-glow--emerald" aria-hidden="true"></div>
+
+                <div class="phone-statusbar">
+                  <span>9:41</span>
+                  <span class="status-icons" aria-hidden="true">
+                    <span class="sig-bar"></span>
+                    <span class="batt-icon"></span>
+                  </span>
+                </div>
+
+                <div class="app-detail-head">
+                  <div class="app-token-id">
+                    <span class="app-avatar av-amber">OR</span>
+                    <div>
+                      <div class="app-sym">ORBT</div>
+                      <div class="app-bal tabular">42,100 ORBT</div>
+                    </div>
+                  </div>
+                  <div class="app-seg app-seg--compact">
+                    <span class="app-seg-item is-active">USDC</span>
+                    <span class="app-seg-item">SOL</span>
+                    <span class="app-seg-item">SKR</span>
+                  </div>
+                </div>
+
+                <div class="app-hero-block">
+                  <div class="app-muted-sm">Real exit payout</div>
+                  <div class="app-hero-num tabular">1,439.92 USDC</div>
+                  <div class="app-delta-amber tabular">-12.2% vs paper · Moderate loss</div>
+                </div>
+
+                <div class="app-meter-box">
+                  <div class="app-meter-meta">
+                    <span>88% of paper value</span>
+                    <span class="tabular">Fresh 41s</span>
+                  </div>
+                  <div class="app-bar app-bar--md"><span class="app-bar-fill fill-amber" style="width: 88%"></span></div>
+                </div>
+
+                <div class="app-stat-grid">
+                  <div class="app-stat-tile">
+                    <div class="app-stat-val tabular">1,640.00 USDC</div>
+                    <div class="app-stat-lbl">Paper value</div>
+                  </div>
+                  <div class="app-stat-tile">
+                    <div class="app-stat-val tabular">1,411.12 USDC</div>
+                    <div class="app-stat-lbl">Min guaranteed</div>
+                  </div>
+                </div>
+
+                <div class="app-pool-card">
+                  <div class="app-pool-top">
+                    <div>
+                      <div class="app-pool-title">Pool Liquidity</div>
+                      <div class="app-stat-lbl">Alert on -20% drop</div>
+                    </div>
+                    <span class="app-watch-pill">✓ Watching</span>
+                  </div>
+                  <div class="app-pool-bottom">
+                    <div>
+                      <div class="app-pool-res tabular">$36,240</div>
+                      <div class="app-stat-lbl">Current pool reserve</div>
+                    </div>
+                    <span class="app-pool-delta text-coral tabular">-24.8%</span>
+                  </div>
+                </div>
+
+                <div class="app-primary-cta">Exit 100% ORBT → USDC</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Floating Frosted Glass Cards (Direct visual echo of mobile onboarding-flow.tsx + inspiration depth) -->
+          <div class="float-card float-card--impact" aria-hidden="true">
+            <div class="float-card-head">
+              <span class="float-kicker">100% Position Slippage</span>
+              <span class="float-delta text-coral tabular">-20.4%</span>
+            </div>
+            <img class="float-chart-img" src="./assets/onboard-chart-impact.png" alt="" width="230" height="84">
+            <div class="float-compare-row">
+              <div>
+                <span class="float-sub-lbl">Paper value</span>
+                <strong class="float-sub-val tabular">$30,335</strong>
+              </div>
+              <div class="text-right">
+                <span class="float-sub-lbl">Real exit</span>
+                <strong class="float-sub-val text-coral tabular">$24,207</strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="float-card float-card--notif" aria-hidden="true">
+            <div class="notif-icon-wrap">
+              <img src="./assets/brand-logo.png" alt="" width="24" height="24">
+            </div>
+            <div class="notif-body">
+              <div class="notif-top">
+                <span class="notif-app">Exit Guards</span>
+                <span class="notif-time">now</span>
+              </div>
+              <div class="notif-headline">FLOAT / SOL liquidity dropped -22%</div>
+              <div class="notif-sub">Tap to inspect live exit quote</div>
+            </div>
+          </div>
+
+          <div class="float-card float-card--verified" aria-hidden="true">
+            <span class="mini-status-ring">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <path d="M3.5 8.2L6.6 11.2L12.8 4.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <div>
+              <div class="float-verified-title">Verified On-Chain</div>
+              <div class="float-verified-sub">Post-balance delta receipt</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="stage-bottom-fade" aria-hidden="true"></div>
+      </div>
+    </section>
+
+    <!-- EDITORIAL HAIRLINE SPEC STRIP -->
+    <section class="spec-strip" aria-label="Core Exit Guards guarantees">
+      <div class="container">
+        <div class="section-head section-head--center">
+          <h2 class="section-title">
+            Built for Thin Pools.<br>
+            <span class="serif-italic">Verified On-Chain.</span>
+          </h2>
+        </div>
+
+        <div class="hairline-metrics">
+          <div class="hm-item">
+            <p class="hm-caption">Full-position Jupiter routes to USDC, SOL, or SKR</p>
+            <div class="hm-value tabular">3 Mints</div>
+          </div>
+          <div class="hm-item">
+            <p class="hm-caption">Batched CoinGecko Pro polling up to 50 pools per call</p>
+            <div class="hm-value tabular">60s</div>
+          </div>
+          <div class="hm-item">
+            <p class="hm-caption">Automatic push alert on pinned USD reserve drops</p>
+            <div class="hm-value tabular">-20%</div>
+          </div>
+          <div class="hm-item">
+            <p class="hm-caption">App fee on MWA session verification and exits</p>
+            <div class="hm-value tabular">0%</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- INTERACTIVE LIVE EXIT QUOTE STUDIO (mirrors mobile/app/holding/[mint].tsx) -->
+    <section class="studio-section" id="live-quote">
+      <div class="studio-ambient" id="studio-ambient" data-tone="danger" aria-hidden="true"></div>
+
+      <div class="container">
+        <div class="section-head section-head--center">
+          <h2 class="section-title">
+            Full-Position Quotes,<br>
+            <span class="serif-italic">Not Paper Illusions</span>
+          </h2>
+          <p class="section-sub">
+            Switch holdings or output currency below to inspect how Exit Guards surfaces exact slippage, value retention, and pool reserves on one screen.
+          </p>
+        </div>
+
+        <div class="studio-split">
+          <!-- Left: Editorial Context & Holding Switcher -->
+          <div class="studio-left">
+            <div class="studio-copy-block">
+              <h3 class="studio-h3" id="studio-heading">High slippage exposed before you sign</h3>
+              <p class="studio-body" id="studio-description">
+                CoinGecko spot values this position at $2,148.00, while a full-balance Jupiter quote clears at $1,412.80—a 34.2% exit gap hidden by standard wallets.
+              </p>
+            </div>
+
+            <div class="holding-picker" role="tablist" aria-label="Sample Solana holdings">
+              <button type="button" class="hp-row is-active" role="tab" aria-selected="true" data-holding="float">
+                <span class="hp-dot dot-coral" aria-hidden="true"></span>
+                <span class="hp-main">
+                  <span class="hp-sym">FLOAT</span>
+                  <span class="hp-desc">Thin Raydium pool · severe sell impact</span>
+                </span>
+                <span class="hp-gap text-coral tabular">-34.2%</span>
+              </button>
+
+              <button type="button" class="hp-row" role="tab" aria-selected="false" data-holding="orbt">
+                <span class="hp-dot dot-amber" aria-hidden="true"></span>
+                <span class="hp-main">
+                  <span class="hp-sym">ORBT</span>
+                  <span class="hp-desc">Meteora DLMM · -24.8% reserve drawdown</span>
+                </span>
+                <span class="hp-gap text-amber tabular">-12.2%</span>
+              </button>
+
+              <button type="button" class="hp-row" role="tab" aria-selected="false" data-holding="jupx">
+                <span class="hp-dot dot-emerald" aria-hidden="true"></span>
+                <span class="hp-main">
+                  <span class="hp-sym">JUPX</span>
+                  <span class="hp-desc">Orca Whirlpool · deep executable liquidity</span>
+                </span>
+                <span class="hp-gap text-emerald tabular">-0.9%</span>
+              </button>
+            </div>
+
+            <div class="studio-route-meta">
+              <div>
+                <span class="srm-label">Active Route</span>
+                <span class="srm-val" id="studio-route">Raydium CPMM → USDC</span>
+              </div>
+              <div>
+                <span class="srm-label">Reference Source</span>
+                <span class="srm-val">CoinGecko Pro · Jupiter Swap v1</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Zoomed Interactive Exit Guards Mobile Card -->
+          <div class="studio-widget-shell">
+            <div class="studio-widget" aria-live="polite">
+              <!-- Top Token Bar + Output Mint Segmented Control -->
+              <div class="sw-header">
+                <div class="sw-token">
+                  <span class="sw-avatar av-coral" id="sw-avatar">FL</span>
+                  <div>
+                    <div class="sw-sym-row">
+                      <span class="sw-symbol" id="sw-symbol">FLOAT</span>
+                      <span class="sw-demo-pill">LIVE PREVIEW</span>
+                    </div>
+                    <div class="sw-balance tabular" id="sw-balance">148,500 FLOAT</div>
+                  </div>
+                </div>
+
+                <div class="sw-segmented" role="radiogroup" aria-label="Exit output currency">
+                  <button type="button" class="sw-seg-btn is-active" role="radio" aria-checked="true" data-output="USDC">USDC</button>
+                  <button type="button" class="sw-seg-btn" role="radio" aria-checked="false" data-output="SOL">SOL</button>
+                  <button type="button" class="sw-seg-btn" role="radio" aria-checked="false" data-output="SKR">SKR</button>
+                </div>
+              </div>
+
+              <!-- Centered Hero Focal Payout -->
+              <div class="sw-hero">
+                <div class="sw-hero-caption">Real exit payout</div>
+                <div class="sw-hero-figure tabular" id="sw-payout">1,412.80 USDC</div>
+                <div class="sw-hero-gap text-coral tabular" id="sw-gap">-34.2% vs paper · High slippage</div>
+              </div>
+
+              <!-- Value Retained Bar + Live Freshness Countdown -->
+              <div class="sw-meter">
+                <div class="sw-meter-row">
+                  <span class="sw-meter-lbl" id="sw-kept-label">66% of paper value</span>
+                  <button type="button" class="sw-fresh-btn tabular" id="sw-fresh-btn" title="Refresh simulated quote timer">
+                    Fresh <span id="sw-ttl">45</span>s · ↻
+                  </button>
+                </div>
+                <div class="sw-bar-track">
+                  <div class="sw-bar-fill fill-coral" id="sw-bar-fill" style="width: 66%"></div>
+                </div>
+              </div>
+
+              <!-- Two-Tile Key Figures -->
+              <div class="sw-tiles">
+                <div class="sw-tile">
+                  <div class="sw-tile-val tabular" id="sw-paper">2,148.00 USDC</div>
+                  <div class="sw-tile-lbl">Paper value</div>
+                </div>
+                <div class="sw-tile">
+                  <div class="sw-tile-val tabular" id="sw-min">1,384.54 USDC</div>
+                  <div class="sw-tile-lbl">Min guaranteed</div>
+                </div>
+              </div>
+
+              <!-- Pool Liquidity Watch Module -->
+              <div class="sw-pool">
+                <div class="sw-pool-top">
+                  <div>
+                    <div class="sw-pool-title">Pool Liquidity</div>
+                    <div class="sw-tile-lbl">Alert on -20% drop</div>
+                  </div>
+                  <button type="button" class="sw-watch-btn is-watching" id="sw-watch-btn" aria-pressed="true">
+                    <span id="sw-watch-icon" aria-hidden="true">✓</span>
+                    <span id="sw-watch-label">Watching</span>
+                  </button>
+                </div>
+                <div class="sw-pool-bottom">
+                  <div>
+                    <div class="sw-pool-res tabular" id="sw-reserve">$18,420</div>
+                    <div class="sw-tile-lbl" id="sw-pool-name">Current reserve · Raydium CPMM</div>
+                  </div>
+                  <span class="sw-pool-delta text-amber tabular" id="sw-reserve-delta">-14.6%</span>
+                </div>
+              </div>
+
+              <!-- Sticky Bottom Luminous Pill CTA -->
+              <button type="button" class="sw-primary-btn" id="sw-cta-btn" data-open-modal="seeker-modal">
+                Exit 100% FLOAT → USDC
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- POOL RADAR & MONITORING ENGINE (inspired by AERIUM's accordion + concentric radar) -->
+    <section class="radar-section" id="pool-radar">
+      <div class="container">
+        <div class="radar-split">
+          <!-- Left: Interactive Hairline Accordion -->
+          <div class="radar-accordion">
+            <div class="radar-eyebrow">Automated Protection</div>
+
+            <button type="button" class="acc-item is-open" data-radar-mode="polling" aria-expanded="true">
+              <div class="acc-head">
+                <span class="acc-title">Batched Pool Reserve Polling</span>
+                <span class="acc-indicator" aria-hidden="true"></span>
+              </div>
+              <div class="acc-body">
+                Server-side CoinGecko Pro queries up to 50 watched Solana pools in a single batched call every 60 seconds, saving timestamped SQLite reserve snapshots with zero keys in the APK.
+              </div>
+            </button>
+
+            <button type="button" class="acc-item" data-radar-mode="alerts" aria-expanded="false">
+              <div class="acc-head">
+                <span class="acc-title">Instant -20% Liquidity Alerts</span>
+                <span class="acc-indicator" aria-hidden="true"></span>
+              </div>
+              <div class="acc-body">
+                Spot price alerts fire after a crash. Exit Guards watches underlying pool USD reserves and pushes an Android notification on -20% drawdowns—deep-linking straight to your fresh exit quote.
+              </div>
+            </button>
+
+            <button type="button" class="acc-item" data-radar-mode="receipts" aria-expanded="false">
+              <div class="acc-head">
+                <span class="acc-title">Preflight Simulation &amp; Delta Receipts</span>
+                <span class="acc-indicator" aria-hidden="true"></span>
+              </div>
+              <div class="acc-body">
+                Swap transactions are built and RPC preflight-simulated only after you confirm. After 1-tap MWA signing, Exit Guards verifies actual credited tokens directly from settled post-balance deltas.
+              </div>
+            </button>
+          </div>
+
+          <!-- Right: Atmospheric Visual Stage (3 Modes) -->
+          <div class="radar-stage">
+            <!-- Mode 0: Concentric Pool Monitoring Radar -->
+            <div class="radar-panel is-active" data-radar-panel="polling">
+              <div class="radar-canvas">
+                <div class="radar-ring ring-1"></div>
+                <div class="radar-ring ring-2"></div>
+                <div class="radar-ring ring-3"></div>
+                <div class="radar-ring ring-4"></div>
+                <div class="radar-sweep" aria-hidden="true"></div>
+
+                <div class="radar-core">
+                  <img src="./assets/brand-logo.png" alt="Exit Guards Shield" width="38" height="38">
+                </div>
+
+                <div class="radar-node node-1 node--danger">
+                  <span class="node-dot"></span>
+                  <span>FLOAT / SOL</span>
+                  <strong class="tabular">-22%</strong>
+                </div>
+
+                <div class="radar-node node-2 node--warn">
+                  <span class="node-dot"></span>
+                  <span>ORBT / USDC</span>
+                  <strong class="tabular">-12%</strong>
+                </div>
+
+                <div class="radar-node node-3 node--good">
+                  <span class="node-dot"></span>
+                  <span>JUPX / SOL</span>
+                  <strong class="tabular">+3.4%</strong>
+                </div>
+
+                <div class="radar-node node-4">
+                  <span>Raydium CPMM</span>
+                </div>
+
+                <div class="radar-node node-5">
+                  <span>Meteora DLMM</span>
+                </div>
+
+                <div class="radar-node node-6">
+                  <span>Orca Whirlpool</span>
+                </div>
+              </div>
+
+              <div class="radar-footer-bar">
+                <span class="live-pulse-tag"><span class="live-dot"></span> Polling 50 pools / 60s</span>
+                <span class="radar-footer-mono">/pools/multi/{addresses}</span>
+              </div>
+            </div>
+
+            <!-- Mode 1: Pool Reserve Curve + Live Push Notification -->
+            <div class="radar-panel" data-radar-panel="alerts">
+              <div class="alert-stage-wrap">
+                <div class="monitor-pill">
+                  <span class="live-dot"></span>
+                  <span>Monitoring FLOAT / SOL pool</span>
+                </div>
+                <div class="flow-stem" aria-hidden="true"></div>
+                <div class="pool-curve-card">
+                  <div class="float-card-head">
+                    <span class="float-kicker">Pool USD Reserve</span>
+                    <span class="float-delta text-amber tabular">-20% trigger</span>
+                  </div>
+                  <img class="pool-curve-img" src="./assets/onboard-chart-pool.png" alt="Pool USD reserve dropping past -20% alert threshold" width="420" height="114">
+                </div>
+                <div class="alert-push-card">
+                  <div class="notif-icon-wrap">
+                    <img src="./assets/brand-logo.png" alt="" width="24" height="24">
+                  </div>
+                  <div class="notif-body">
+                    <div class="notif-top">
+                      <span class="notif-app">Exit Guards</span>
+                      <span class="notif-time">now</span>
+                    </div>
+                    <div class="notif-headline">FLOAT / SOL liquidity dropped -22%</div>
+                    <div class="notif-sub">Tap to inspect live exit quote</div>
+                  </div>
+                </div>
+                <div class="deeplink-badge">exitguards://holding/5xpFkG...upump</div>
+              </div>
+            </div>
+
+            <!-- Mode 2: On-Chain Verified Receipt Stage -->
+            <div class="radar-panel" data-radar-panel="receipts">
+              <div class="receipt-stage-wrap">
+                <div class="status-ring-large">
+                  <div class="status-ring-inner">
+                    <svg width="34" height="34" viewBox="0 0 24 24" fill="none">
+                      <path d="M5 12.5L9.8 17.2L19 7.5" stroke="#5EE08D" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </div>
+                </div>
+                <div class="receipt-kicker">Received</div>
+                <div class="receipt-amount tabular">913.02 USDC</div>
+                <div class="receipt-est tabular">Estimated 912.15 USDC · +0.09% better</div>
+
+                <div class="receipt-tiles">
+                  <div class="sw-tile">
+                    <div class="sw-tile-val tabular">328,914,205</div>
+                    <div class="sw-tile-lbl">Solana slot</div>
+                  </div>
+                  <div class="sw-tile">
+                    <div class="sw-tile-val tabular">4nV8qR...9kMz</div>
+                    <div class="sw-tile-lbl">Verified delta</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3-STEP NATIVE SEEKER WORKFLOW (inspired by AERIUM's "Set it once" cards + live phone) -->
+    <section class="flow-section" id="seeker-flow">
+      <div class="container">
+        <div class="section-head section-head--center">
+          <h2 class="section-title">
+            Set It Once.<br>
+            <span class="serif-italic">Guards Watch The Rest.</span>
+          </h2>
+          <p class="section-sub">
+            Designed natively for Solana Seeker with Mobile Wallet Adapter, read-only Demo Wallet Preview, and zero keys stored on device.
+          </p>
+        </div>
+
+        <div class="flow-grid">
+          <!-- Left: 3 Interactive Step Cards -->
+          <div class="flow-steps" role="tablist" aria-label="Exit Guards workflow steps">
+            <button type="button" class="step-card is-active" role="tab" aria-selected="true" aria-label="01 Connect or Preview Instantly" data-step="0">
+              <div class="step-num">01</div>
+              <div class="step-content">
+                <h3 class="step-title">Connect or Preview Instantly</h3>
+                <p class="step-desc">
+                  Verify ownership with a free off-chain MWA <code>signMessage</code> (0 SOL fee), or open the live read-only Demo Wallet in one tap—even on a zero-balance device.
+                </p>
+              </div>
+            </button>
+
+            <button type="button" class="step-card" role="tab" aria-selected="false" aria-label="02 Exit 100% to USDC, SOL, or SKR" data-step="1">
+              <div class="step-num">02</div>
+              <div class="step-content">
+                <h3 class="step-title">Exit 100% to USDC, SOL, or SKR</h3>
+                <p class="step-desc">
+                  Compare full-position payouts across USDC, SOL, and SKR side by side. Every exit runs an RPC preflight simulation before your wallet ever prompts to sign.
+                </p>
+              </div>
+            </button>
+
+            <button type="button" class="step-card" role="tab" aria-selected="false" aria-label="03 Verify Your Credited Receipt" data-step="2">
+              <div class="step-num">03</div>
+              <div class="step-content">
+                <h3 class="step-title">Verify Your Credited Receipt</h3>
+                <p class="step-desc">
+                  After 1-tap <code>signAndSendTransactions</code>, Exit Guards polls Solana finality and displays the exact net tokens credited from on-chain post-balance deltas.
+                </p>
+              </div>
+            </button>
+          </div>
+
+          <!-- Right: Interactive Phone Screen Matching Selected Step -->
+          <div class="flow-phone-stage">
+            <div class="phone-device phone-flow">
+              <div class="phone-bezel">
+                <div class="phone-notch" aria-hidden="true"></div>
+                <div class="phone-screen phone-screen--flow">
+                  <div class="phone-glow phone-glow--emerald" aria-hidden="true"></div>
+                  <div class="phone-statusbar">
+                    <span>9:41</span>
+                    <span class="status-icons" aria-hidden="true">
+                      <span class="sig-bar"></span>
+                      <span class="batt-icon"></span>
+                    </span>
+                  </div>
+
+                  <!-- Step 0 Screen: Verify / Intro Screen -->
+                  <div class="flow-screen is-active" data-step-screen="0">
+                    <div class="fs-intro">
+                      <div class="fs-logo-ring">
+                        <img src="./assets/brand-logo.png" alt="Exit Guards" width="52" height="52">
+                      </div>
+                      <div class="fs-title">Exit Guards</div>
+                      <p class="fs-copy">
+                        See what your Solana tokens really pay when you sell 100% — and get alerted before pool liquidity drains.
+                      </p>
+                      <div class="fs-btn-stack">
+                        <div class="app-primary-cta">Connect Wallet</div>
+                        <div class="app-secondary-cta">View Demo</div>
+                        <div class="fs-footnote">0 SOL fee · Free off-chain signature</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Step 1 Screen: Token Ecosystem Halo + Command Bar (mirrors onboarding-flow.tsx Slide 2) -->
+                  <div class="flow-screen" data-step-screen="1">
+                    <div class="fs-halo-stage">
+                      <div class="halo-row halo-row--top">
+                        <div class="eco-tile eco-tile--usdc eco-tilt-l">
+                          <img src="./assets/logo-usdc.png" alt="USDC" width="40" height="40">
+                        </div>
+                        <div class="eco-tile eco-tile--lg">
+                          <img src="./assets/logo-sol.png" alt="SOL" width="58" height="58">
+                        </div>
+                        <div class="eco-tile eco-tilt-r">
+                          <img src="./assets/logo-skr.png" alt="SKR" width="50" height="50">
+                        </div>
+                      </div>
+
+                      <div class="halo-command-bar">
+                        <div class="halo-cmd-title">Exit 100% to USDC, SOL, or SKR</div>
+                        <div class="halo-cmd-row">
+                          <div class="halo-chips">
+                            <span>0% fee</span>
+                            <span>Preflight sim</span>
+                          </div>
+                          <span class="halo-arrow">↗</span>
+                        </div>
+                      </div>
+
+                      <div class="halo-row halo-row--bottom">
+                        <div class="eco-tile eco-tile--sm eco-tilt-sl">
+                          <img src="./assets/logo-jup.png" alt="Jupiter" width="44" height="44">
+                        </div>
+                        <div class="eco-tile eco-tile--sm">
+                          <img src="./assets/app-icon.png" alt="Exit Guards" width="44" height="44">
+                        </div>
+                        <div class="eco-tile eco-tile--sm eco-tile--check eco-tilt-sr">
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                            <path d="M5 12.5L9.8 17.2L19 7.5" stroke="#5EE08D" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+                          </svg>
+                        </div>
+                      </div>
+
+                      <div class="fs-bottom-caption">
+                        <div class="fs-subhead">Exit cleanly in one tap</div>
+                        <p class="fs-copy-sm">Compare real payouts across USDC, SOL, and SKR with live Jupiter routes.</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Step 2 Screen: Verified On-Chain Receipt (mirrors mobile/app/receipt/[signature].tsx) -->
+                  <div class="flow-screen" data-step-screen="2">
+                    <div class="fs-receipt">
+                      <div class="status-ring-md">
+                        <div class="status-ring-md-inner">
+                          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                            <path d="M5 12.5L9.8 17.2L19 7.5" stroke="#5EE08D" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+                          </svg>
+                        </div>
+                      </div>
+                      <div class="fs-rcpt-label">Received</div>
+                      <div class="fs-rcpt-amt tabular">913.02 USDC</div>
+                      <div class="fs-rcpt-est tabular">Estimated 912.15 USDC</div>
+
+                      <div class="app-stat-grid">
+                        <div class="app-stat-tile">
+                          <div class="app-stat-val tabular">328,914,205</div>
+                          <div class="app-stat-lbl">Solana slot</div>
+                        </div>
+                        <div class="app-stat-tile">
+                          <div class="app-stat-val tabular">4nV8...9kMz</div>
+                          <div class="app-stat-lbl">Transaction</div>
+                        </div>
+                      </div>
+
+                      <div class="fs-btn-stack">
+                        <div class="app-secondary-cta">View on Solscan ↗</div>
+                        <div class="app-primary-cta">Back to Holdings</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BOTTOM DRAMATIC DUAL-PHONE CTA SHOWCASE (inspired by AERIUM's "See Your Air" dark cut banner) -->
+    <section class="closing-cta">
+      <div class="container">
+        <div class="closing-panel">
+          <div class="closing-glow" aria-hidden="true"></div>
+          <div class="closing-content">
+            <h2 class="closing-title">
+              See Your Real Exit.<br>
+              <span class="serif-italic">Control Every Trade.</span>
+            </h2>
+            <p class="closing-sub">
+              Native Android APK for Solana Seeker. Zero client-side API secrets. Launch Demo Wallet Preview or connect via MWA in seconds.
+            </p>
+            <button type="button" class="pill-cta pill-cta--light" data-open-modal="seeker-modal">
+              <span>Get Seeker App</span>
+              <span class="pill-cta-orb" aria-hidden="true">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+                  <path d="M3.5 8H12.5M12.5 8L8.5 4M12.5 8L8.5 12" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </span>
+            </button>
+          </div>
+
+          <div class="closing-phones" aria-hidden="true">
+            <div class="closing-phone closing-phone--left">
+              <div class="cp-screen">
+                <div class="cp-bar">
+                  <img src="./assets/brand-logo.png" alt="" width="14" height="14">
+                  <span>Exit Guards</span>
+                </div>
+                <div class="cp-label">Real exit value</div>
+                <div class="cp-num tabular">24,207 USDC</div>
+                <div class="cp-gap text-coral tabular">-20.4% vs paper</div>
+                <div class="cp-meter"><span class="fill-coral" style="width: 79%"></span></div>
+              </div>
+            </div>
+            <div class="closing-phone closing-phone--right">
+              <div class="cp-screen">
+                <div class="cp-bar">
+                  <span class="cp-dot"></span>
+                  <span>Exit Confirmed</span>
+                </div>
+                <div class="cp-ring">✓</div>
+                <div class="cp-num tabular">913.02 USDC</div>
+                <div class="cp-gap text-emerald">Verified on-chain</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="closing-cut" aria-hidden="true"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- EDITORIAL FOOTER WITH GIANT CROPPED WORDMARK -->
+  <footer class="site-footer">
+    <div class="footer-grid-bg" aria-hidden="true"></div>
+    <div class="container">
+      <div class="footer-top">
+        <div class="footer-brand-col">
+          <a class="brand" href="#top" aria-label="Exit Guards home">
+            <img class="brand-logo" src="./assets/brand-logo.png" alt="" width="28" height="28">
+            <span class="brand-wordmark">Exit Guards</span>
+          </a>
+          <p class="footer-tagline">
+            Solana exit clarity through<br>
+            <span class="serif-italic">honest full-position quotes.</span>
+          </p>
+          <a href="https://www.coingecko.com" target="_blank" rel="noopener noreferrer" class="footer-cg-pill">
+            <span>Data provided by CoinGecko</span>
+            <span aria-hidden="true">↗</span>
+          </a>
+        </div>
+
+        <div class="footer-links-wrap">
+          <div class="footer-col">
+            <div class="footer-col-head">Product</div>
+            <a href="#live-quote">Live Quote</a>
+            <a href="#pool-radar">Pool Radar</a>
+            <a href="#seeker-flow">How It Works</a>
+          </div>
+          <div class="footer-col">
+            <div class="footer-col-head">Seeker App</div>
+            <button type="button" class="footer-link-btn" data-open-modal="seeker-modal">Release Info</button>
+            <button type="button" class="footer-link-btn" data-open-modal="seeker-modal">Demo Wallet</button>
+            <button type="button" class="footer-link-btn" data-open-modal="seeker-modal">Deep-Link Scheme</button>
+          </div>
+          <div class="footer-col">
+            <div class="footer-col-head">Infrastructure</div>
+            <a href="https://exitguards.com/health" target="_blank" rel="noopener noreferrer">API Health ↗</a>
+            <a href="https://www.coingecko.com" target="_blank" rel="noopener noreferrer">CoinGecko Pro ↗</a>
+            <a href="https://jup.ag" target="_blank" rel="noopener noreferrer">Jupiter Swap v1 ↗</a>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer-wordmark-wrap" aria-hidden="true">
+      <div class="footer-mega-wordmark">EXIT GUARDS</div>
+    </div>
+  </footer>
+
+  <!-- Seeker Release Sheet / Modal -->
+  <div class="modal-backdrop" id="seeker-modal" hidden>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="seeker-modal-title">
+      <div class="modal-handle" aria-hidden="true"></div>
+      <div class="modal-head">
+        <div class="modal-brand-row">
+          <img src="./assets/brand-logo.png" alt="" width="34" height="34">
+          <div>
+            <div class="modal-eyebrow">Solana Seeker · Android Release</div>
+            <h2 class="modal-title" id="seeker-modal-title">Get Exit Guards</h2>
+          </div>
+        </div>
+        <button type="button" class="modal-close" data-close-modal aria-label="Close dialog">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M4 4L12 12M12 4L4 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <p class="modal-lead">
+        Ships as a signed universal Android APK (<code>arm64-v8a</code> + <code>x86_64</code>) backed by strict HTTPS endpoints at <code>https://exitguards.com</code>.
+      </p>
+
+      <div class="modal-grid">
+        <div class="modal-tile">
+          <div class="modal-tile-lbl">Package ID</div>
+          <div class="modal-tile-val"><code>com.exitguards.app</code></div>
+        </div>
+        <div class="modal-tile">
+          <div class="modal-tile-lbl">Deep-Link Scheme</div>
+          <div class="modal-tile-val"><code>exitguards://holding/&lt;mint&gt;</code></div>
+        </div>
+        <div class="modal-tile modal-tile--wide">
+          <div class="modal-tile-lbl">Read-Only Demo Wallet (Mainnet)</div>
+          <div class="modal-tile-val modal-copy-row">
+            <code id="demo-wallet-code">95ddWCEqs7bX1vAPFXgAxNKmYkCvpQFiurCk4KWg2AST</code>
+            <button type="button" class="copy-chip" id="copy-demo-wallet">Copy</button>
+          </div>
+        </div>
+        <div class="modal-tile modal-tile--wide">
+          <div class="modal-tile-lbl">Production Backend</div>
+          <div class="modal-tile-val"><code>https://exitguards.com/health</code></div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <span class="modal-note">Non-custodial · Requires Solana Seeker or MWA-compatible wallet</span>
+        <button type="button" class="pill-cta pill-cta--glass pill-cta--sm" data-close-modal>Done</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
