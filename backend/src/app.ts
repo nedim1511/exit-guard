@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import cors from 'cors';
 import express from 'express';
 import { loadConfig, type AppConfig } from './config';
@@ -52,6 +54,7 @@ export function createApp(overrides: {
   const poller = new ReservePollerService(config, store, coingecko, push, scanner);
 
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
   app.use(cors());
   app.use(express.json({ limit: '512kb' }));
@@ -78,6 +81,18 @@ export function createApp(overrides: {
   app.use('/api/swap', createSwapRouter({ config, store, solana, jupiter }));
   app.use('/api/push/test', pushTestRateLimiter);
   app.use('/api', createWatchRouter({ config, store, scanner, push }));
+
+  // Serve the static landing page (and MWA favicon.ico) when present alongside backend/
+  const landingDir = path.resolve(__dirname, '../../landing');
+  if (fs.existsSync(landingDir)) {
+    app.use(
+      express.static(landingDir, {
+        index: 'index.html',
+        dotfiles: 'ignore',
+        maxAge: '1h',
+      })
+    );
+  }
 
   app.use(
     (

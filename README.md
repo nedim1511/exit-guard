@@ -5,7 +5,7 @@ ExitGuards ([exitguards.com](https://exitguards.com)) is a native Android Solana
 Wallets display a token's "paper value" (`spot price × balance`). On thin Solana pools, selling a full position incurs severe price impact, and pool USD reserves can fall rapidly. ExitGuards puts position-sized exit truth on the first screen:
 
 1. **CoinGecko Reference Value** (`reference spot price × spendable balance`)
-2. **Fresh Full-Position Jupiter Quote** (to **USDC** or **SKR**) highlighting the exact **Exit Gap %**
+2. **Fresh Full-Position Jupiter Quote** (to **USDC**, **SOL**, or **SKR**) highlighting the exact **Exit Gap %**
 3. **Minimum Received** after slippage and fees — followed after execution by the **Actual Credited Amount** verified from on-chain post-balance deltas.
 
 Market & pool data provided by **[CoinGecko](https://www.coingecko.com)**.
@@ -45,7 +45,9 @@ All CoinGecko requests run strictly server-side in [`backend/src/services/coinge
 exitguards/
 ├── mobile/                 # Expo / React Native Seeker app (`npx solana-mobile@latest create`)
 ├── backend/                # Node.js + TypeScript + Express + SQLite API & reserve poller
-├── deploy/                 # PM2 process config and Nginx HTTPS reverse-proxy example
+├── landing/                # Static marketing & release landing page served at exitguards.com
+├── deploy/                 # PM2 process config, VPS deploy script, and Nginx HTTPS config
+├── DESIGN.md               # Dark neumorphism UI tokens and typography spec
 ├── .env.example            # Template environment variables
 └── README.md
 ```
@@ -65,7 +67,7 @@ npm test
 npm run dev
 ```
 
-Backend runs on `http://localhost:3101` (`GET /health`, `GET /api/demo/scan`, `GET /api/wallet/:pubkey/scan`, `GET /api/holding/:mint`, `POST /api/auth/challenge`, `POST /api/auth/verify-session`, `POST /api/swap/build`, `POST /api/swap/verify`, `POST /api/watch`, `DELETE /api/watch/:mint`, `POST /api/push/test`).
+Backend runs on `http://localhost:3101` (`GET /health`, `GET /api/demo/scan`, `GET /api/wallet/:pubkey/scan`, `GET /api/holding/:mint`, `POST /api/auth/challenge`, `POST /api/auth/verify-session`, `POST /api/auth/logout`, `POST /api/swap/build`, `POST /api/swap/verify`, `GET /api/watches`, `POST /api/watch`, `DELETE /api/watch/:mint`, `POST /api/push/test`).
 
 ### 2. Mobile (`mobile/`)
 
@@ -77,11 +79,11 @@ npx expo prebuild -p android
 ```
 
 - Local debug builds default `API_BASE_URL` to `http://10.0.2.2:3101` (or `http://127.0.0.1:3101` with `adb reverse tcp:3101 tcp:3101`).
-- Production Android release builds enforce **strict HTTPS-only** (`network_security_config.xml`) and require `EXITGUARDS_KEYSTORE_PATH` (failing loudly if unset). Local emulator release testing must explicitly opt in with `EXITGUARDS_ALLOW_LOCAL_HTTP=true` and `EXITGUARDS_ALLOW_DEBUG_SIGNING=true`.
+- Production Android release builds default `API_BASE_URL` to `https://exitguards.com`, enforce **strict HTTPS-only** (`network_security_config.xml`), and require `EXITGUARDS_KEYSTORE_PATH` (failing loudly if unset or blank). Local emulator release testing must explicitly opt in with `EXITGUARDS_ALLOW_LOCAL_HTTP=true` and `EXITGUARDS_ALLOW_DEBUG_SIGNING=true`.
 
 ### 3. Push Alerts (Local + Optional Remote FCM)
 
-- **Local Test Alert (`Send Test Alert (Local)`):** Creates the `exitguards-alerts` Android notification channel before requesting permissions and fires a local notification routed through the same cold-start deep-link handler (`exitguards://holding/<mint>`) — works on emulators without Google Play Services.
+- **Local Test Alert (`Test Alert`):** Creates the `exitguards-alerts` Android notification channel before requesting permissions and schedules a local ~5s notification routed through the same cold-start deep-link handler (`exitguards://holding/<mint>`) — works on emulators without Google Play Services.
 - **Remote FCM Push (`Send Remote Push` & `-20%` Pool Reserve Watcher):**
   - Place your gitignored `google-services.json` in `mobile/google-services.json` before `expo prebuild` / Gradle build (`app.config.ts` detects it automatically).
   - Set `FIREBASE_SERVICE_ACCOUNT_PATH` in `backend/.env` pointing to your gitignored Firebase Admin SDK JSON.

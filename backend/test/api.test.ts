@@ -644,4 +644,14 @@ describe('ExitGuards backend API', () => {
     expect(unverifiedNoIntent.status).toBe(200);
     expect(unverifiedNoIntent.body.status).toBe('unverified');
   });
+
+  it('serves the static landing page and MWA favicon at root', async () => {
+    const { ctx } = createMockContext();
+    const indexRes = await request(ctx.app).get('/');
+    expect(indexRes.status).toBe(200);
+    expect(indexRes.text).toContain('Exit Guards');
+
+    const iconRes = await request(ctx.app).get('/favicon.ico');
+    expect(iconRes.status).toBe(200);
+  });
 });
