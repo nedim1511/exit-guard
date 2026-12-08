@@ -5,12 +5,15 @@ import HoldingDetailScreen from '@/app/holding/[mint]'
 import { renderWithProviders, TEST_ADDRESS } from '@/test/test-utils'
 
 const mockReplace = vi.fn()
+const routeParams = vi.hoisted(() => ({
+  current: {
+    mint: '5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupump',
+  } as Record<string, string>,
+}))
 vi.mock('expo-router', () => ({
   Stack: { Screen: () => null },
   useRouter: () => ({ replace: mockReplace }),
-  useLocalSearchParams: () => ({
-    mint: '5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupump',
-  }),
+  useLocalSearchParams: () => routeParams.current,
 }))
 
 vi.mock('@solana-mobile/seeker-connect-react-native', () => ({
@@ -190,5 +193,31 @@ describe('HoldingDetailScreen confirm floor guard', () => {
     expect(openBtn.props.accessibilityState?.disabled).toBe(false)
     await fireEvent.press(openBtn)
     expect(await screen.findByTestId('confirm-exit-sign')).toBeTruthy()
+  })
+
+  it('opens read-only without Exit or Watch controls when a notification targets a different wallet', async () => {
+    const otherWallet = '95ddWCEqs7bX1vAPFXgAxNKmYkCvpQFiurCk4KWg2AST'
+    routeParams.current = {
+      mint: '5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupump',
+      wallet: otherWallet,
+    }
+
+    try {
+      const screen = await renderWithProviders(<HoldingDetailScreen />)
+      expect(await screen.findByTestId('wallet-mismatch-banner')).toBeTruthy()
+      expect(screen.queryByTestId('open-exit-confirm')).toBeNull()
+      expect(apiMocks.fetchHoldingDetail).toHaveBeenCalledWith(
+        'https://api.exitguards.com',
+        '5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupump',
+        expect.objectContaining({
+          walletPubkey: otherWallet,
+          sessionToken: null,
+        }),
+      )
+    } finally {
+      routeParams.current = {
+        mint: '5xpFkGq6bQ7YdBu55UNcqv75XUH3KMA5FqqtMgSupump',
+      }
+    }
   })
 })

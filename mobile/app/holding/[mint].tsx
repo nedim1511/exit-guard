@@ -212,9 +212,13 @@ export default function HoldingDetailScreen() {
 
   const mintStr = Array.isArray(mint) ? mint[0] : mint || ''
   const isDemoView = (Array.isArray(isDemoParam) ? isDemoParam[0] : isDemoParam) === '1'
-  const demoWalletStr = Array.isArray(walletParam) ? walletParam[0] : walletParam || ''
-  const queryWallet = isDemoView && demoWalletStr ? demoWalletStr : account?.address
-  const detailSessionToken = !isDemoView && account && queryWallet === account.address ? sessionToken : null
+  const requestedWallet = (Array.isArray(walletParam) ? walletParam[0] : walletParam || '').trim()
+  const isWalletMismatch = Boolean(
+    !isDemoView && requestedWallet && account?.address && requestedWallet !== account.address,
+  )
+  const queryWallet = isDemoView ? requestedWallet || undefined : requestedWallet || account?.address
+  const detailSessionToken =
+    !isDemoView && !isWalletMismatch && account && queryWallet === account.address ? sessionToken : null
 
   const holdingQuery = useQuery({
     queryKey: ['holding', apiBaseUrl, mintStr, queryWallet ?? 'none', outputMint, Boolean(detailSessionToken)],
@@ -239,7 +243,10 @@ export default function HoldingDetailScreen() {
   // so device clock skew cannot trigger an infinite refresh loop.
   const quoteExpiresAt = holding?.quoteExpiresAt ?? null
   const quoteExpiresMs =
-    holding && typeof holding.quoteTtlMs === 'number' && Number.isFinite(holding.quoteTtlMs) && holdingQuery.dataUpdatedAt > 0
+    holding &&
+    typeof holding.quoteTtlMs === 'number' &&
+    Number.isFinite(holding.quoteTtlMs) &&
+    holdingQuery.dataUpdatedAt > 0
       ? holdingQuery.dataUpdatedAt + holding.quoteTtlMs
       : quoteExpiresAt
         ? new Date(quoteExpiresAt).getTime()
@@ -275,7 +282,7 @@ export default function HoldingDetailScreen() {
   }
 
   const handleToggleWatch = async () => {
-    if (!holding || isDemoView) return
+    if (!holding || isDemoView || isWalletMismatch) return
     setErrorBanner(null)
 
     if (!account) {
@@ -302,9 +309,10 @@ export default function HoldingDetailScreen() {
           })
           triggerSuccessHaptic()
           setToast({
-            message: res?.watch?.pushTokenRegistered === false
-              ? `Watching ${holding.symbol} — enable notifications in Settings to receive alerts`
-              : `Watching ${holding.symbol} (-20% pool drop)`,
+            message:
+              res?.watch?.pushTokenRegistered === false
+                ? `Watching ${holding.symbol} — enable notifications in Settings to receive alerts`
+                : `Watching ${holding.symbol} (-20% pool drop)`,
             tone: res?.watch?.pushTokenRegistered === false ? 'warning' : 'info',
           })
         }
@@ -341,7 +349,17 @@ export default function HoldingDetailScreen() {
   }
 
   const openConfirmModal = () => {
-    if (!holding || !account || !hasValidQuote || !holding.minOutRaw || !holding.quoteExpiresAt || quoteExpiresMs === null || isQuoteExpired) {
+    if (
+      isDemoView ||
+      isWalletMismatch ||
+      !holding ||
+      !account ||
+      !hasValidQuote ||
+      !holding.minOutRaw ||
+      !holding.quoteExpiresAt ||
+      quoteExpiresMs === null ||
+      isQuoteExpired
+    ) {
       return
     }
     setErrorBanner(null)
@@ -413,10 +431,7 @@ export default function HoldingDetailScreen() {
         return
       }
 
-      if (
-        BigInt(built.quote.minOutRaw) <= 0n ||
-        BigInt(built.quote.minOutRaw) < BigInt(reviewedQuote.minOutRaw)
-      ) {
+      if (BigInt(built.quote.minOutRaw) <= 0n || BigInt(built.quote.minOutRaw) < BigInt(reviewedQuote.minOutRaw)) {
         setReviewedQuote(null)
         void refetch()
         setErrorBanner(
@@ -466,6 +481,7 @@ export default function HoldingDetailScreen() {
   // NOT on CoinGecko spot price availability (so missing_reference_price never traps funds).
   const canExit =
     !isDemoView &&
+    !isWalletMismatch &&
     Boolean(account) &&
     Boolean(holding) &&
     hasValidQuote &&
@@ -476,7 +492,9 @@ export default function HoldingDetailScreen() {
     !isFetching
 
   const isPartialAtaExit = Boolean(
-    holding && BigInt(holding.rawBalance || '0') > BigInt(holding.spendableRaw || '0') && BigInt(holding.spendableRaw || '0') > 0n,
+    holding &&
+    BigInt(holding.rawBalance || '0') > BigInt(holding.spendableRaw || '0') &&
+    BigInt(holding.spendableRaw || '0') > 0n,
   )
 
   const gapMeta = holding ? getDetailGapMeta(holding.exitGapPct) : null
@@ -484,11 +502,7 @@ export default function HoldingDetailScreen() {
 
   const minSummaryDisplay = holding
     ? holding.minOutRaw
-      ? formatExactRawTokenAmount(
-          holding.minOutRaw,
-          getOutputMintDecimals(holding.outputSymbol),
-          holding.outputSymbol,
-        )
+      ? formatExactRawTokenAmount(holding.minOutRaw, getOutputMintDecimals(holding.outputSymbol), holding.outputSymbol)
       : holding.minOutUi !== null && holding.minOutUi !== undefined
         ? formatTokenAmount(holding.minOutUi, holding.outputSymbol)
         : '—'
@@ -566,9 +580,10 @@ export default function HoldingDetailScreen() {
                       {holding.symbol}
                     </Text>
                     {isDemoView ? <StatusPill label="DEMO" tone="accent" /> : null}
+                    {isWalletMismatch ? <StatusPill label="READ-ONLY" tone="warn" /> : null}
                   </View>
                   <Text style={[Typography.label, TabularNums]} numberOfLines={1}>
-                    {isDemoView || account
+                    {isDemoView || queryWallet
                       ? formatTokenAmount(holding.spendableUi, holding.symbol)
                       : 'Wallet not connected'}
                   </Text>
@@ -582,6 +597,16 @@ export default function HoldingDetailScreen() {
                 accessibilityLabel="Output token"
               />
             </View>
+
+            {/* Cross-Wallet Alert Guard Banner */}
+            {isWalletMismatch ? (
+              <NeuBanner tone="warning">
+                <Text style={[Typography.label, { color: Palette.textPrimary }]} testID="wallet-mismatch-banner">
+                  Alert for wallet {formatShortAddress(requestedWallet, 4)} (read-only). Switch to that wallet to exit
+                  or manage alerts.
+                </Text>
+              </NeuBanner>
+            ) : null}
 
             {/* Centered Hero Focal Point (inspired by reference primary screen) */}
             <View style={styles.heroCenter}>
@@ -686,8 +711,8 @@ export default function HoldingDetailScreen() {
                   <Text style={Typography.label}>Alert on -20% drop</Text>
                 </View>
 
-                {isDemoView ? (
-                  <StatusPill label="Preview" tone="neutral" size="md" />
+                {isDemoView || isWalletMismatch ? (
+                  <StatusPill label={isDemoView ? 'Preview' : 'Read-only'} tone="neutral" size="md" />
                 ) : (
                   <NeuButton
                     variant="toggle"
@@ -854,6 +879,12 @@ export default function HoldingDetailScreen() {
                 />
               ) : null}
             </View>
+          ) : isWalletMismatch ? (
+            <View style={styles.demoFooter}>
+              <Text style={[Typography.label, styles.centerText]}>
+                Alert for wallet {formatShortAddress(requestedWallet, 4)} (read-only) — switch wallets to exit
+              </Text>
+            </View>
           ) : !account ? (
             <NeuButton variant="primary" label="Connect Wallet to Exit" onPress={() => void handleConnectWallet()} />
           ) : BigInt(holding.spendableRaw || '0') === 0n ? (
@@ -864,7 +895,8 @@ export default function HoldingDetailScreen() {
             <View style={{ gap: 6 }}>
               {isPartialAtaExit ? (
                 <Text style={[Typography.caption, styles.centerText]}>
-                  Only your primary token account ({formatTokenAmount(holding.spendableUi, holding.symbol)}) is routable in this swap.
+                  Only your primary token account ({formatTokenAmount(holding.spendableUi, holding.symbol)}) is routable
+                  in this swap.
                 </Text>
               ) : null}
               <NeuButton

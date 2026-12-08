@@ -1,4 +1,4 @@
-import { Keypair } from '@solana/web3.js';
+import { Keypair, PublicKey, TransactionMessage, VersionedTransaction } from '@solana/web3.js';
 import request from 'supertest';
 import nacl from 'tweetnacl';
 import { describe, expect, it, vi } from 'vitest';
@@ -15,11 +15,22 @@ const MINT_NO_PRICE = 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm';
 const MINT_FROZEN = 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN';
 const POOL_THIN = '5zpyutJu9ee6jFymDGoK7F6S5Kczqtc9FomP3ueKuyA9';
 
+function buildValidMockSwapTxBase64(payer: PublicKey): string {
+  const message = new TransactionMessage({
+    payerKey: payer,
+    recentBlockhash: '11111111111111111111111111111111',
+    instructions: [],
+  }).compileToV0Message();
+  const tx = new VersionedTransaction(message);
+  return Buffer.from(tx.serialize()).toString('base64');
+}
+
 function createMockContext(opts?: {
   simulateOk?: boolean;
   pushSent?: boolean;
   quoteOutRaw?: string;
   quoteMinOutRaw?: string;
+  swapTxBase64?: string;
 }) {
   const wallet = Keypair.generate();
   const walletPubkey = wallet.publicKey.toBase58();
@@ -200,7 +211,7 @@ function createMockContext(opts?: {
       };
     }),
     buildSwapTransaction: vi.fn().mockResolvedValue({
-      swapTransactionBase64: Buffer.from('mock-tx-bytes').toString('base64'),
+      swapTransactionBase64: opts?.swapTxBase64 ?? buildValidMockSwapTxBase64(wallet.publicKey),
       lastValidBlockHeight: 480_000_000,
       prioritizationFeeLamports: 5000,
       maxPriorityFeeLamports: 1_000_000,
@@ -351,8 +362,22 @@ describe('ExitGuards backend API', () => {
     });
     expect(okRes.status).toBe(200);
     expect(okRes.body.swapTransactionBase64).toBeTruthy();
+    expect(okRes.body.txMessageHash).toMatch(/^[a-f0-9]{64}$/);
     expect(okRes.body.simulation.ok).toBe(true);
     expect(okRes.body.maxPriorityFeeLamports).toBe(1_000_000);
+
+    // Undeserializable / corrupted swap bytes MUST fail with 502 instead of returning txMessageHash: null
+    const badTxCtx = createMockContext({
+      swapTxBase64: Buffer.from('not-a-valid-versioned-tx').toString('base64'),
+    });
+    const badTxRes = await request(badTxCtx.ctx.app).post('/api/swap/build').send({
+      walletPubkey: badTxCtx.walletPubkey,
+      inputMint: MINT_THIN,
+      outputMint: 'USDC',
+      expectedMinOutRaw: '60000000',
+    });
+    expect(badTxRes.status).toBe(502);
+    expect(badTxRes.body.code).toBe('SWAP_BUILD_FAILED');
 
     const failCtx = createMockContext({ simulateOk: false });
     const failRes = await request(failCtx.ctx.app).post('/api/swap/build').send({
@@ -653,5 +678,8 @@ describe('ExitGuards backend API', () => {
 
     const iconRes = await request(ctx.app).get('/favicon.ico');
     expect(iconRes.status).toBe(200);
+
+    const readmeRes = await request(ctx.app).get('/README.md');
+    expect(readmeRes.status).toBe(404);
   });
 });

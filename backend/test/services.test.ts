@@ -742,4 +742,99 @@ describe('ExitGuards core services', () => {
     expect(staleWrite).toBe(false);
     expect(store.getWatchesForWallet(wallet)[0].alert_active).toBe(0);
   });
+
+  it('clears partial episode deliveries upon reserve recovery so all devices receive the next drawdown', async () => {
+    const db = createDatabase(':memory:');
+    const store = new ExitGuardsStore(db);
+    const wallet = Keypair.generate().publicKey.toBase58();
+    const nowIso = new Date().toISOString();
+    const futureIso = new Date(Date.now() + 86_400_000).toISOString();
+
+    store.createDeviceSession({
+      sessionToken: 'sess-rec-a',
+      walletPubkey: wallet,
+      pushToken: 'tok-rec-a',
+      nowIso,
+      expiresAt: futureIso,
+    });
+    store.createDeviceSession({
+      sessionToken: 'sess-rec-b',
+      walletPubkey: wallet,
+      pushToken: 'tok-rec-b',
+      nowIso,
+      expiresAt: futureIso,
+    });
+    store.pinMintPool({
+      poolAddress: POOL_A,
+      mint: MINT_BONK,
+      poolName: 'BONK / SOL',
+      reserveUsd: 100_000,
+      nowIso,
+      source: 'user',
+    });
+    store.upsertDeviceWatch({
+      walletPubkey: wallet,
+      pushToken: 'tok-rec-a',
+      mint: MINT_BONK,
+      poolAddress: POOL_A,
+      thresholdPct: 20,
+      baselineReserveUsd: 100_000,
+      nowIso,
+    });
+
+    const makeSample = (reserveInUsd: number) =>
+      new Map([
+        [
+          POOL_A,
+          {
+            address: POOL_A,
+            name: 'BONK / SOL',
+            reserveInUsd,
+            poolCreatedAt: null,
+            baseTokenAddress: MINT_BONK,
+            quoteTokenAddress: null,
+            baseTokenPriceUsd: 0.00001,
+            quoteTokenPriceUsd: 100,
+          },
+        ],
+      ]);
+
+    const getPoolsMulti = vi
+      .fn()
+      .mockResolvedValueOnce(makeSample(70_000)) // Drop 1: A succeeds, B fails
+      .mockResolvedValueOnce(makeSample(100_000)) // Full recovery -> must clear partial deliveries
+      .mockResolvedValueOnce(makeSample(70_000)); // Drop 2: BOTH A and B must be alerted
+
+    const sendAlert = vi
+      .fn()
+      .mockImplementationOnce(async () => ({ sent: true, provider: 'fcm', messageId: 'ok-a1' }))
+      .mockImplementationOnce(async () => ({ sent: false, provider: 'fcm', reason: 'Transient B' }))
+      .mockResolvedValue({ sent: true, provider: 'fcm', messageId: 'ok-next' });
+
+    const poller = new ReservePollerService(
+      loadConfig({ sqlitePath: ':memory:', demoWalletPubkey: '', alertCooldownMs: 0 }),
+      store,
+      { getPoolsMulti } as unknown as CoinGeckoService,
+      { sendAlert } as unknown as PushService,
+      { scanWallet: vi.fn() } as unknown as ScannerService
+    );
+
+    // Drop 1: A succeeds, B fails -> alert_active stays 0
+    await poller.runCycle();
+    expect(store.getWatchesForWallet(wallet)[0].alert_active).toBe(0);
+    expect(sendAlert).toHaveBeenCalledTimes(2);
+
+    // Recovery: clears partial delivery state even though alert_active was 0
+    await poller.runCycle();
+    expect(sendAlert).toHaveBeenCalledTimes(2);
+
+    // Drop 2: BOTH devices A and B must receive the fresh alert
+    db.prepare('UPDATE device_watches SET last_attempt_at = NULL').run();
+    sendAlert.mockClear();
+    await poller.runCycle();
+    expect(sendAlert).toHaveBeenCalledTimes(2);
+    const notifiedTokens = sendAlert.mock.calls.map((c) => c[0].pushToken).sort();
+    expect(notifiedTokens).toEqual(['tok-rec-a', 'tok-rec-b']);
+    expect(store.getWatchesForWallet(wallet)[0].alert_active).toBe(1);
+  });
 });

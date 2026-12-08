@@ -85,6 +85,14 @@ export function createApp(overrides: {
   // Serve the static landing page (and MWA favicon.ico) when present alongside backend/
   const landingDir = path.resolve(__dirname, '../../landing');
   if (fs.existsSync(landingDir)) {
+    // Do not publicly expose repo markdown docs from the landing directory
+    app.use((req, res, next) => {
+      if (req.path.toLowerCase().endsWith('.md')) {
+        res.status(404).end();
+        return;
+      }
+      next();
+    });
     app.use(
       express.static(landingDir, {
         index: 'index.html',

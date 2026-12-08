@@ -142,13 +142,20 @@ export class ReservePollerService {
 
           const dropPct = ((baseline - info.reserveInUsd) / baseline) * 100;
 
-          // Re-arm alert only after pool reserve recovers above threshold
+          // Re-arm alert once pool reserve recovers above hysteresis threshold,
+          // including partially-delivered episodes where alert_active remained 0.
           if (dropPct < watch.threshold_pct) {
-            if (
-              watch.alert_active === 1 &&
-              dropPct < Math.max(0, watch.threshold_pct - REARM_HYSTERESIS_PCT)
-            ) {
-              this.store.rearmWatchAlert(watch.id, poolAddress, watch.baseline_at);
+            if (dropPct < Math.max(0, watch.threshold_pct - REARM_HYSTERESIS_PCT)) {
+              const hasEpisodeState =
+                watch.alert_active === 1 ||
+                this.store.getWatchEpisodeDeliveries(
+                  watch.id,
+                  poolAddress,
+                  watch.baseline_at
+                ).length > 0;
+              if (hasEpisodeState) {
+                this.store.rearmWatchAlert(watch.id, poolAddress, watch.baseline_at);
+              }
             }
             continue;
           }

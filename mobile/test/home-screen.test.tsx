@@ -230,4 +230,32 @@ describe('HomeScreen', () => {
     expect(screen.queryByText(/-100\.0% vs paper/)).toBeNull()
     expect(screen.getByText(/Spot price unavailable for comparison/)).toBeTruthy()
   })
+
+  it('renders an unavailable hero state instead of 0 USDC when holdings exist but zero quotes succeed', async () => {
+    const api = await import('@/lib/api')
+    vi.mocked(api.fetchDemoScan).mockResolvedValueOnce({
+      ...DEMO_SCAN_RESPONSE,
+      outputSymbol: 'USDC' as const,
+      holdings: [
+        {
+          ...DEMO_SCAN_RESPONSE.holdings[0],
+          tokenProgram: 'spl' as const,
+          status: 'no_route' as const,
+          statusReason: 'No Jupiter route available',
+          outputSymbol: 'USDC' as const,
+          executableOutRaw: null,
+          executableOutUi: null,
+          executableValueUsd: null,
+          minOutRaw: null,
+          minOutUi: null,
+          exitGapPct: null,
+        },
+      ],
+    })
+
+    const screen = await renderWithProviders(<HomeScreen />)
+    expect(await screen.findByText('Quotes unavailable')).toBeTruthy()
+    expect(screen.queryByText('0 USDC')).toBeNull()
+    expect(screen.getByText('0 of 1 tokens quoted')).toBeTruthy()
+  })
 })

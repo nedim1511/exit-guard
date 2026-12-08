@@ -286,11 +286,8 @@ export default function HomeScreen() {
 
     const hasComparable = comparableCount > 0 && comparablePaperUsd > 0
     const deltaUsd = hasComparable ? comparableRealUsd - comparablePaperUsd : null
-    const deltaOutUi =
-      deltaUsd !== null && outputPriceUsd && outputPriceUsd > 0 ? deltaUsd / outputPriceUsd : null
-    const gapPct = hasComparable
-      ? ((comparablePaperUsd - comparableRealUsd) / comparablePaperUsd) * 100
-      : null
+    const deltaOutUi = deltaUsd !== null && outputPriceUsd && outputPriceUsd > 0 ? deltaUsd / outputPriceUsd : null
+    const gapPct = hasComparable ? ((comparablePaperUsd - comparableRealUsd) / comparablePaperUsd) * 100 : null
     const keptPct = gapPct !== null ? Math.max(0, 100 - gapPct) : null
 
     return {
@@ -582,10 +579,15 @@ export default function HomeScreen() {
               <Text style={[Typography.hero, TabularNums, styles.heroNumber]} adjustsFontSizeToFit numberOfLines={1}>
                 {summary.hasExecutable
                   ? formatTokenAmount(summary.realOutUi, activeOutputSymbol)
-                  : `0 ${activeOutputSymbol}`}
+                  : holdings.length > 0
+                    ? '—'
+                    : `0 ${activeOutputSymbol}`}
               </Text>
 
-              {summary.hasExecutable && summary.hasComparable && summary.gapPct !== null && summary.deltaUsd !== null ? (
+              {summary.hasExecutable &&
+              summary.hasComparable &&
+              summary.gapPct !== null &&
+              summary.deltaUsd !== null ? (
                 <Text style={[Typography.bodyStrong, TabularNums, { color: summaryAccentColor }]}>
                   {summary.deltaUsd <= -0.01
                     ? `${formatUsd(summary.realUsd)} · -${summary.gapPct.toFixed(1)}% vs paper`
@@ -597,9 +599,11 @@ export default function HomeScreen() {
                 <Text style={Typography.label}>
                   {summary.hasExecutable && !summary.hasComparable
                     ? 'Spot price unavailable for comparison'
-                    : account
-                      ? formatShortAddress(account.address, 6)
-                      : 'Read-only preview'}
+                    : holdings.length > 0
+                      ? 'Quotes unavailable'
+                      : account
+                        ? formatShortAddress(account.address, 6)
+                        : 'Read-only preview'}
                 </Text>
               )}
 
@@ -651,9 +655,7 @@ export default function HomeScreen() {
             {holdings.length === 0 ? (
               <NeuSurface depth="raised" style={styles.emptyCard}>
                 <Text style={Typography.title}>
-                  {scanQuery.data?.alreadyInOutputCount
-                    ? `Already in ${activeOutputSymbol}`
-                    : 'No tokens found'}
+                  {scanQuery.data?.alreadyInOutputCount ? `Already in ${activeOutputSymbol}` : 'No tokens found'}
                 </Text>
                 <Text style={Typography.body}>
                   {scanQuery.data?.alreadyInOutputCount

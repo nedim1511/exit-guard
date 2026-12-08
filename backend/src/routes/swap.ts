@@ -188,13 +188,13 @@ export function createSwapRouter(deps: {
         return;
       }
 
-      let txMessageHash: string | null = null;
+      let txMessageHash: string;
       try {
         const tx = VersionedTransaction.deserialize(
           Buffer.from(txBuild.swapTransactionBase64, 'base64')
         );
         const feePayer = tx.message.staticAccountKeys?.[0]?.toBase58();
-        if (feePayer && feePayer !== walletPubkey) {
+        if (!feePayer || feePayer !== walletPubkey) {
           res.status(502).json({
             error: 'Built transaction fee payer does not match wallet',
             code: 'SWAP_BUILD_FAILED',
@@ -203,22 +203,23 @@ export function createSwapRouter(deps: {
         }
         txMessageHash = computeTransactionMessageHash(txBuild.swapTransactionBase64);
       } catch {
-        // Non-deserializable mock bytes in unit tests skip hash extraction
-        txMessageHash = null;
+        res.status(502).json({
+          error: 'Built swap transaction could not be verified before signing',
+          code: 'SWAP_BUILD_FAILED',
+        });
+        return;
       }
 
-      if (txMessageHash) {
-        deps.store.saveSwapIntent({
-          tx_message_hash: txMessageHash,
-          wallet_pubkey: walletPubkey,
-          input_mint: inputMint,
-          output_mint: outputToken.mint,
-          in_amount_raw: quote.inAmountRaw,
-          min_out_raw: quote.minOutRaw,
-          last_valid_block_height: txBuild.lastValidBlockHeight,
-          created_at: new Date().toISOString(),
-        });
-      }
+      deps.store.saveSwapIntent({
+        tx_message_hash: txMessageHash,
+        wallet_pubkey: walletPubkey,
+        input_mint: inputMint,
+        output_mint: outputToken.mint,
+        in_amount_raw: quote.inAmountRaw,
+        min_out_raw: quote.minOutRaw,
+        last_valid_block_height: txBuild.lastValidBlockHeight,
+        created_at: new Date().toISOString(),
+      });
 
       res.json({
         swapTransactionBase64: txBuild.swapTransactionBase64,
