@@ -1,6 +1,11 @@
 # ExitGuards — Position-Sized Exit Truth & Pool Reserve Alerts for Solana Seeker
 
-ExitGuards ([exitguards.com](https://exitguards.com)) is a native Android Solana Mobile app (built for Solana Seeker) and TypeScript/SQLite backend (`https://exitguards.com`) that exposes the real executable value of long-tail SPL holdings before you try to sell.
+- **Live Website & API:** [https://exitguards.com](https://exitguards.com) ([`/health`](https://exitguards.com/health))
+- **Signed Universal APK (`arm64-v8a` + `x86_64`):** [Download `exitguards-v1.0.0-universal.apk`](https://github.com/nedim1511/exit-guard/releases/download/v1.0.0/exitguards-v1.0.0-universal.apk) ([Release `v1.0.0`](https://github.com/nedim1511/exit-guard/releases/tag/v1.0.0))
+
+Built for the **CoinGecko × Superteam "Long Tail" Hackathon** (**Long Tail: Seeker Mobile Apps with CoinGecko Data** track).
+
+ExitGuards is a native Android Solana Mobile app (built for Solana Seeker) and TypeScript/SQLite backend (`https://exitguards.com`) that exposes the real executable value of long-tail SPL holdings before you try to sell.
 
 Wallets display a token's "paper value" (`spot price × balance`). On thin Solana pools, selling a full position incurs severe price impact, and pool USD reserves can fall rapidly. ExitGuards puts position-sized exit truth on the first screen:
 
@@ -12,7 +17,17 @@ Market & pool data provided by **[CoinGecko](https://www.coingecko.com)**.
 
 ---
 
-## Solana Mobile Scaffold
+## App Screenshots
+
+Captured directly from the signed release APK (`com.exitguards.app`) connected to live mainnet data on `https://exitguards.com`:
+
+| Portfolio Exit Truth (USDC/SOL/SKR) | Holding Exit Breakdown (`FLOAT`) | Pool Reserve Snapshots & Route | Background Push Alert (`-20%` Drop) |
+| :---: | :---: | :---: | :---: |
+| ![Home Portfolio Exit Truth](docs/screenshots/01-home-demo-usdc.png) | ![Holding Detail Exit Payout](docs/screenshots/02-holding-detail.png) | ![CoinGecko Pool Liquidity & Snapshots](docs/screenshots/03-pool-details.png) | ![Android Push Alert Notification](docs/screenshots/04-push-alert-notification.png) |
+
+---
+
+## How Solana Mobile Is Used (Seeker Scaffold)
 
 The Android app in [`mobile/`](./mobile) was scaffolded directly using the official Solana Mobile CLI command:
 
@@ -27,7 +42,7 @@ npx solana-mobile@latest create mobile --template expo-kit-minimal --package-man
 
 ---
 
-## Exact CoinGecko Pro API Endpoints Used (Server-Side Only)
+## How the CoinGecko Pro API Is Used (Server-Side Only)
 
 All CoinGecko requests run strictly server-side in [`backend/src/services/coingecko.ts`](./backend/src/services/coingecko.ts) using `https://pro-api.coingecko.com/api/v3` and header `x-cg-pro-api-key`:
 
