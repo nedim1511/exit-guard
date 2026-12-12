@@ -25,9 +25,9 @@
       textClass: 'text-coral',
       heading: 'High slippage exposed before you sign',
       description:
-        'CoinGecko spot values this position at $2,148.00, while a full-balance Jupiter quote clears at $1,412.80—a 34.2% exit gap hidden by standard wallets.',
+        'In this example, the position is worth $2,148.00 at the reference price, but the sample full-position payout is $1,412.80, a 34.2% gap.',
       routeBase: 'Raydium CPMM',
-      poolName: 'Current reserve · Raydium CPMM',
+      poolName: 'Sample reserve · Raydium CPMM',
       reserveUsd: '$18,420',
       reserveDelta: '-14.6%',
       reserveToneClass: 'text-amber',
@@ -49,9 +49,9 @@
       textClass: 'text-amber',
       heading: 'Shrinking pool depth caught at -20%',
       description:
-        'Pinned Meteora DLMM reserves fell from $48,200 to $36,240 across 60s batched polls. Push alerts deep-link straight into this live exit quote.',
+        'In this example, the Meteora DLMM reserve drops from $48,200 to $36,240. In the Android app, a reserve alert can open the holding’s quote.',
       routeBase: 'Meteora DLMM',
-      poolName: 'Current reserve · Meteora DLMM',
+      poolName: 'Sample reserve · Meteora DLMM',
       reserveUsd: '$36,240',
       reserveDelta: '-24.8%',
       reserveToneClass: 'text-coral',
@@ -75,7 +75,7 @@
       description:
         'Exit Guards color-codes clean exits (<5%), moderate losses (5–15%), and severe slippage (≥15%) so you instantly separate liquid holdings from traps.',
       routeBase: 'Orca Whirlpool',
-      poolName: 'Current reserve · Orca Whirlpool',
+      poolName: 'Sample reserve · Orca Whirlpool',
       reserveUsd: '$412,800',
       reserveDelta: '+3.4%',
       reserveToneClass: 'text-emerald',
@@ -96,7 +96,7 @@
     })} ${spec.symbol}`;
   }
 
-  // Live Quote Studio elements
+  // Interactive quote preview elements
   const studioAmbient = document.getElementById('studio-ambient');
   const studioHeading = document.getElementById('studio-heading');
   const studioDescription = document.getElementById('studio-description');
@@ -117,7 +117,6 @@
   const swWatchBtn = document.getElementById('sw-watch-btn');
   const swWatchIcon = document.getElementById('sw-watch-icon');
   const swWatchLabel = document.getElementById('sw-watch-label');
-  const swCtaBtn = document.getElementById('sw-cta-btn');
   const swTtl = document.getElementById('sw-ttl');
   const swFreshBtn = document.getElementById('sw-fresh-btn');
 
@@ -154,14 +153,13 @@
       swReserveDelta.textContent = h.reserveDelta;
       swReserveDelta.className = `sw-pool-delta tabular ${h.reserveToneClass}`;
     }
-    if (swCtaBtn) swCtaBtn.textContent = `Exit 100% ${h.symbol} → ${activeOutput}`;
 
     // Watch toggle button state
     if (swWatchBtn && swWatchIcon && swWatchLabel) {
       swWatchBtn.classList.toggle('is-watching', h.watching);
       swWatchBtn.setAttribute('aria-pressed', String(h.watching));
       swWatchIcon.textContent = h.watching ? '✓' : '+';
-      swWatchLabel.textContent = h.watching ? 'Watching' : 'Watch';
+      swWatchLabel.textContent = h.watching ? 'Demo watch on' : 'Demo watch off';
     }
 
     // Holding tabs active state
@@ -220,7 +218,7 @@
     swFreshBtn.addEventListener('click', resetQuoteTimer);
   }
 
-  // Subtle live quote freshness countdown (mirrors 45s quote TTL in mobile/app/holding/[mint].tsx)
+  // Simulated quote countdown (mirrors 45s quote TTL in mobile/app/holding/[mint].tsx)
   setInterval(() => {
     quoteTtlSeconds = quoteTtlSeconds <= 1 ? 45 : quoteTtlSeconds - 1;
     if (swTtl) swTtl.textContent = String(quoteTtlSeconds);
