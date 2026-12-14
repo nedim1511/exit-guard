@@ -1,5 +1,6 @@
 # ExitGuards — Position-Sized Exit Truth & Pool Reserve Alerts for Solana Seeker
 
+- **Live Demo Video (Solana Seeker):** [Watch on YouTube](https://youtu.be/wZPrG7yXgJA)
 - **Live Website & API:** [https://exitguards.com](https://exitguards.com) ([`/health`](https://exitguards.com/health))
 - **Signed Universal APK (`arm64-v8a` + `x86_64`):** [Download `exitguards-v1.0.0-universal.apk`](https://github.com/nedim1511/exit-guard/releases/download/v1.0.0/exitguards-v1.0.0-universal.apk) ([Release `v1.0.0`](https://github.com/nedim1511/exit-guard/releases/tag/v1.0.0))
 
