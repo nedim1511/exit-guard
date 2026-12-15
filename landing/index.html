@@ -38,7 +38,7 @@
       </a>
 
       <nav class="site-nav" aria-label="Primary">
-        <a href="#live-quote">Live Quote</a>
+        <a href="#live-quote">Interactive Preview</a>
         <a href="#pool-radar">Pool Radar</a>
         <a href="#seeker-flow">How It Works</a>
       </nav>
@@ -81,7 +81,7 @@
             </span>
           </button>
           <a href="#live-quote" class="pill-cta pill-cta--glass">
-            <span>Try Live Quote</span>
+            <span>Try interactive preview</span>
           </a>
         </div>
 
@@ -240,7 +240,7 @@
                 </div>
 
                 <div class="app-hero-block">
-                  <div class="app-muted-sm">Real exit payout</div>
+                  <div class="app-muted-sm">Sample exit payout</div>
                   <div class="app-hero-num tabular">1,439.92 USDC</div>
                   <div class="app-delta-amber tabular">-12.2% vs paper · Moderate loss</div>
                 </div>
@@ -248,7 +248,7 @@
                 <div class="app-meter-box">
                   <div class="app-meter-meta">
                     <span>88% of paper value</span>
-                    <span class="tabular">Fresh 41s</span>
+                    <span class="tabular">Demo timer 41s</span>
                   </div>
                   <div class="app-bar app-bar--md"><span class="app-bar-fill fill-amber" style="width: 88%"></span></div>
                 </div>
@@ -260,7 +260,7 @@
                   </div>
                   <div class="app-stat-tile">
                     <div class="app-stat-val tabular">1,411.12 USDC</div>
-                    <div class="app-stat-lbl">Min guaranteed</div>
+                    <div class="app-stat-lbl">Minimum received (sample)</div>
                   </div>
                 </div>
 
@@ -268,14 +268,14 @@
                   <div class="app-pool-top">
                     <div>
                       <div class="app-pool-title">Pool Liquidity</div>
-                      <div class="app-stat-lbl">Alert on -20% drop</div>
+                      <div class="app-stat-lbl">Simulate a 20% alert threshold</div>
                     </div>
                     <span class="app-watch-pill">✓ Watching</span>
                   </div>
                   <div class="app-pool-bottom">
                     <div>
                       <div class="app-pool-res tabular">$36,240</div>
-                      <div class="app-stat-lbl">Current pool reserve</div>
+                      <div class="app-stat-lbl">Sample pool reserve</div>
                     </div>
                     <span class="app-pool-delta text-coral tabular">-24.8%</span>
                   </div>
@@ -367,7 +367,7 @@
       </div>
     </section>
 
-    <!-- INTERACTIVE LIVE EXIT QUOTE STUDIO (mirrors mobile/app/holding/[mint].tsx) -->
+    <!-- INTERACTIVE SAMPLE EXIT QUOTE STUDIO (mirrors mobile/app/holding/[mint].tsx) -->
     <section class="studio-section" id="live-quote">
       <div class="studio-ambient" id="studio-ambient" data-tone="danger" aria-hidden="true"></div>
 
@@ -378,7 +378,7 @@
             <span class="serif-italic">Not Paper Illusions</span>
           </h2>
           <p class="section-sub">
-            Switch holdings or output currency below to inspect how Exit Guards surfaces exact slippage, value retention, and pool reserves on one screen.
+            Sample data. No live quotes or alerts in this web preview. Use the Android app for live quotes and alerts. Switch holdings or output currency below to try the preview.
           </p>
         </div>
 
@@ -388,7 +388,7 @@
             <div class="studio-copy-block">
               <h3 class="studio-h3" id="studio-heading">High slippage exposed before you sign</h3>
               <p class="studio-body" id="studio-description">
-                CoinGecko spot values this position at $2,148.00, while a full-balance Jupiter quote clears at $1,412.80—a 34.2% exit gap hidden by standard wallets.
+                In this example, the position is worth $2,148.00 at the reference price, but the sample full-position payout is $1,412.80, a 34.2% gap.
               </p>
             </div>
 
@@ -443,7 +443,7 @@
                   <div>
                     <div class="sw-sym-row">
                       <span class="sw-symbol" id="sw-symbol">FLOAT</span>
-                      <span class="sw-demo-pill">LIVE PREVIEW</span>
+                      <span class="sw-demo-pill">SAMPLE DATA</span>
                     </div>
                     <div class="sw-balance tabular" id="sw-balance">148,500 FLOAT</div>
                   </div>
@@ -458,17 +458,17 @@
 
               <!-- Centered Hero Focal Payout -->
               <div class="sw-hero">
-                <div class="sw-hero-caption">Real exit payout</div>
+                <div class="sw-hero-caption">Sample exit payout</div>
                 <div class="sw-hero-figure tabular" id="sw-payout">1,412.80 USDC</div>
                 <div class="sw-hero-gap text-coral tabular" id="sw-gap">-34.2% vs paper · High slippage</div>
               </div>
 
-              <!-- Value Retained Bar + Live Freshness Countdown -->
+              <!-- Value Retained Bar + Demo Countdown -->
               <div class="sw-meter">
                 <div class="sw-meter-row">
                   <span class="sw-meter-lbl" id="sw-kept-label">66% of paper value</span>
                   <button type="button" class="sw-fresh-btn tabular" id="sw-fresh-btn" title="Refresh simulated quote timer">
-                    Fresh <span id="sw-ttl">45</span>s · ↻
+                    Demo timer <span id="sw-ttl">45</span>s · ↻
                   </button>
                 </div>
                 <div class="sw-bar-track">
@@ -484,7 +484,7 @@
                 </div>
                 <div class="sw-tile">
                   <div class="sw-tile-val tabular" id="sw-min">1,384.54 USDC</div>
-                  <div class="sw-tile-lbl">Min guaranteed</div>
+                  <div class="sw-tile-lbl">Minimum received (sample)</div>
                 </div>
               </div>
 
@@ -493,17 +493,17 @@
                 <div class="sw-pool-top">
                   <div>
                     <div class="sw-pool-title">Pool Liquidity</div>
-                    <div class="sw-tile-lbl">Alert on -20% drop</div>
+                    <div class="sw-tile-lbl">Simulate a 20% alert threshold</div>
                   </div>
                   <button type="button" class="sw-watch-btn is-watching" id="sw-watch-btn" aria-pressed="true">
                     <span id="sw-watch-icon" aria-hidden="true">✓</span>
-                    <span id="sw-watch-label">Watching</span>
+                    <span id="sw-watch-label">Demo watch on</span>
                   </button>
                 </div>
                 <div class="sw-pool-bottom">
                   <div>
                     <div class="sw-pool-res tabular" id="sw-reserve">$18,420</div>
-                    <div class="sw-tile-lbl" id="sw-pool-name">Current reserve · Raydium CPMM</div>
+                    <div class="sw-tile-lbl" id="sw-pool-name">Sample reserve · Raydium CPMM</div>
                   </div>
                   <span class="sw-pool-delta text-amber tabular" id="sw-reserve-delta">-14.6%</span>
                 </div>
@@ -511,7 +511,7 @@
 
               <!-- Sticky Bottom Luminous Pill CTA -->
               <button type="button" class="sw-primary-btn" id="sw-cta-btn" data-open-modal="seeker-modal">
-                Exit 100% FLOAT → USDC
+                Get the Android app
               </button>
             </div>
           </div>
@@ -526,6 +526,7 @@
           <!-- Left: Interactive Hairline Accordion -->
           <div class="radar-accordion">
             <div class="radar-eyebrow">Automated Protection</div>
+            <p class="section-sub">Sample screens. This web preview doesn’t show live pool data, real alerts, or actual transaction receipts.</p>
 
             <button type="button" class="acc-item is-open" data-radar-mode="polling" aria-expanded="true">
               <div class="acc-head">
@@ -605,7 +606,7 @@
               </div>
 
               <div class="radar-footer-bar">
-                <span class="live-pulse-tag"><span class="live-dot"></span> Polling 50 pools / 60s</span>
+                <span class="live-pulse-tag"><span class="live-dot"></span> Up to 50 pools per batch</span>
                 <span class="radar-footer-mono">/pools/multi/{addresses}</span>
               </div>
             </div>
@@ -917,7 +918,7 @@
         <div class="footer-links-wrap">
           <div class="footer-col">
             <div class="footer-col-head">Product</div>
-            <a href="#live-quote">Live Quote</a>
+            <a href="#live-quote">Interactive Preview</a>
             <a href="#pool-radar">Pool Radar</a>
             <a href="#seeker-flow">How It Works</a>
           </div>
